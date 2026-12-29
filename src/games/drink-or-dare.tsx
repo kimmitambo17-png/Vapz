@@ -6,6 +6,7 @@ import { Card } from '@/constants/types';
 import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { drinkOrDareCards } from '@/data/decks/drinkOrDare';
+import { drinkOrDareKenya } from '@/data/decks/drinkOrDareKenya';
 import { drinkOrDareExpansion } from '@/data/decks/drinkOrDareExpansion';
 import { getInstalledPackCards } from '@/services/packSync';
 import { SpinningBottle } from '@/components/bottle/SpinningBottle';
@@ -51,7 +52,7 @@ export function DrinkOrDare() {
 
   const pickDare = useCallback(async () => {
     setChoice('dare');
-    const allCards = [...drinkOrDareCards, ...drinkOrDareExpansion, ...packCards].filter((card) => card.category !== 'Drink Options');
+    const allCards = [...drinkOrDareCards, ...drinkOrDareKenya, ...drinkOrDareExpansion, ...packCards].filter((card) => card.category !== 'Drink Options');
     const filteredCards = allCards.filter((card) => settings.intensityFilters.includes(card.intensity));
     const cards = filteredCards.length ? filteredCards : allCards;
     const categories = [...new Set(cards.map((card) => card.category))];

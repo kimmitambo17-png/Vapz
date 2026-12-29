@@ -7,6 +7,7 @@ import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { impactAsync } from '@/utils/haptics';
 import { mostLikelyToCards } from '@/data/decks/mostLikelyTo';
+import { mostLikelyToKenya } from '@/data/decks/mostLikelyToKenya';
 import { getInstalledPackCards } from '@/services/packSync';
 import { Card } from '@/constants/types';
 
@@ -19,7 +20,7 @@ export function MostLikelyTo() {
   const [packCards, setPackCards] = React.useState<Card[]>([]);
   const [packCardsLoaded, setPackCardsLoaded] = React.useState(false);
   const prompt = drawnCard?.text ?? (player && !isHost ? 'Waiting for the host to choose a prompt…' : 'Choosing a prompt…');
-  const availableCards = useMemo(() => [...mostLikelyToCards, ...packCards], [packCards]);
+  const availableCards = useMemo(() => [...mostLikelyToCards, ...mostLikelyToKenya, ...packCards], [packCards]);
 
   useEffect(() => {
     let active = true;

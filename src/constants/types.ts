@@ -82,6 +82,7 @@ export type NetworkEvent =
   | { type: 'vote-reveal'; votes: Record<string, number> }
   | { type: 'vote-reset' }
   | { type: 'impostor-reveal'; roles: Record<string, string>; wordPair?: ImpostorWordPair }
+  | { type: 'impostor-role-assigned'; playerId: string; role: string; wordPair?: ImpostorWordPair; fellowImpostors?: string[] }
   | { type: 'charades-result'; word: string; result: 'got-it' | 'passed' }
   | { type: 'sync-state'; state: any }
   | { type: 'reconnect'; playerId: string };

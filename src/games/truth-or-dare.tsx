@@ -9,11 +9,12 @@ import { SpinningBottle } from '@/components/bottle/SpinningBottle';
 import { SeatRing } from '@/components/seatring/SeatRing';
 import { FlipCard } from '@/components/cards/FlipCard';
 import { truthOrDareCards, droppedDareDeck } from '@/data/decks/truthOrDare';
+import { truthOrDareKenya } from '@/data/decks/truthOrDareKenya';
 import { friendGroupPromptExpansion, truthOrDareExpansion } from '@/data/decks/truthOrDareExpansion';
 import { getInstalledPackCards } from '@/services/packSync';
 
 export function TruthOrDare() {
-  const { player, isHost, connectedPlayers, drawnCard, clearCard, drawCard, drawFromQueue, broadcast, updatePlayer, spinBottle, settings } = useGameStore();
+  const { player, isHost, connectedPlayers, drawnCard, clearCard, drawCard, drawFromQueue, broadcast, updatePlayer, spinBottle, settings, setChoice: setStoreChoice, playerChoices } = useGameStore();
   const [showingCard, setShowingCard] = React.useState(false);
   const [choice, setChoice] = React.useState<'truth' | 'dare' | null>(null);
   const [cardFlipped, setCardFlipped] = React.useState(false);
@@ -42,19 +43,21 @@ export function TruthOrDare() {
 
   const pickTruth = useCallback(() => {
     setChoice('truth');
+    setStoreChoice(player?.id ?? '', 'truth');
     if (player) broadcast({ type: 'choice-made', playerId: player.id, choice: 'truth' });
-  }, [player, broadcast]);
+  }, [player, broadcast, setStoreChoice]);
 
   const pickDare = useCallback(() => {
     setChoice('dare');
+    setStoreChoice(player?.id ?? '', 'dare');
     if (player) broadcast({ type: 'choice-made', playerId: player.id, choice: 'dare' });
-  }, [player, broadcast]);
+  }, [player, broadcast, setStoreChoice]);
 
   const isMyTurn = player?.id === currentTurnPlayerId;
 
   const drawPrompt = async (promptSource: 'app' | 'friends') => {
     if (!choice) return;
-    const allCards = [...truthOrDareCards, ...truthOrDareExpansion, ...droppedDareDeck, ...friendGroupPromptExpansion, ...packCards];
+    const allCards = [...truthOrDareCards, ...truthOrDareKenya, ...truthOrDareExpansion, ...droppedDareDeck, ...friendGroupPromptExpansion, ...packCards];
     const sourceCards = promptSource === 'friends'
       ? allCards.filter((card) =>
         choice === 'truth'
@@ -125,6 +128,36 @@ export function TruthOrDare() {
         </View>
       )}
 
+      {/* Choices visible to everyone */}
+      <View style={styles.choicesWrapper}>
+        <Text style={TYPOGRAPHY.headingSmall}>Choices made</Text>
+        {connectedPlayers.length === 0 ? (
+          <Text style={TYPOGRAPHY.bodySmall}>No players yet.</Text>
+        ) : (
+          connectedPlayers.map((p) => {
+            const c = playerChoices[p.id];
+            return (
+              <View key={p.id} style={styles.choicePill}>
+                <Text style={TYPOGRAPHY.bodyMedium}>{p.name}</Text>
+                {c === 'truth' ? (
+                  <Text style={[TYPOGRAPHY.badge, { color: COLORS.teal }]}>Truth</Text>
+                ) : c === 'dare' ? (
+                  <Text style={[TYPOGRAPHY.badge, { color: COLORS.coral }]}>Dare</Text>
+                ) : (
+                  <Text style={[TYPOGRAPHY.badge, { color: COLORS.textSecondary }]}>—</Text>
+                )}
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      {isHost && !choice && connectedPlayers.length > 0 && (
+        <View style={styles.hostPrompt}>
+          <Text style={TYPOGRAPHY.bodySmall}>Spin the bottle to pick who goes next.</Text>
+        </View>
+      )}
+
       {/* Choice UI on the chosen player's phone */}
       {isMyTurn && !showingCard && (
         <View style={styles.choiceWrapper}>
@@ -186,6 +219,14 @@ const styles = StyleSheet.create({
   bottleWrapper: { alignItems: 'center', marginVertical: SPACING.lg },
   waitingForHost: { alignItems: 'center', marginVertical: SPACING.lg },
   choiceWrapper: { alignItems: 'center', padding: SPACING.lg },
+  choicesWrapper: { marginHorizontal: SPACING.lg, marginTop: SPACING.md },
+  choicePill: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.md,
+    paddingHorizontal: SPACING.md, paddingVertical: SPACING.xs, marginTop: SPACING.xs,
+    ...SHADOW.light,
+  },
+  hostPrompt: { alignItems: 'center', marginTop: SPACING.md },
   choiceRow: { flexDirection: 'row', gap: SPACING.md, marginVertical: SPACING.lg },
   sourceRow: { flexDirection: 'row', gap: SPACING.md, marginTop: SPACING.md },
   sourceButton: { backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.pill, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm },

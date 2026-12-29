@@ -6,11 +6,13 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { impactAsync } from '@/utils/haptics';
+import { QRScanner } from '@/components/qr/QRScanner';
 
 export default function Join() {
   const router = useRouter();
   const [roomCode, setRoomCode] = React.useState('');
   const [playerName, setPlayerName] = React.useState('');
+  const [scanning, setScanning] = React.useState(false);
 
   const handleJoin = () => {
     impactAsync('Light');
@@ -24,6 +26,23 @@ export default function Join() {
     }
     router.push({ pathname: '/player', params: { room: roomCode, name: playerName.trim() } });
   };
+
+  const handleScanned = (code: string) => {
+    setScanning(false);
+    if (!playerName.trim()) {
+      setRoomCode(code);
+      return;
+    }
+    router.push({ pathname: '/player', params: { room: code, name: playerName.trim() } });
+  };
+
+  if (scanning) {
+    return (
+      <SafeAreaView style={{ flex: 1 }}>
+        <QRScanner onScanned={handleScanned} />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={baseStyles.screen}>
@@ -42,7 +61,7 @@ export default function Join() {
           <TextInput style={styles.input} placeholder="Enter your name" value={playerName} onChangeText={setPlayerName} />
         </View>
 
-        <TouchableOpacity style={styles.qrButton} onPress={() => impactAsync('Light')} activeOpacity={0.85}>
+        <TouchableOpacity style={styles.qrButton} onPress={() => setScanning(true)} activeOpacity={0.85}>
           <Text style={TYPOGRAPHY.button}>Scan QR Code</Text>
         </TouchableOpacity>
 

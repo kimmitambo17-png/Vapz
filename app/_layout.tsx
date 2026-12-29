@@ -4,7 +4,7 @@ import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { initDb } from '@/db/storage';
+import { initDb, getRoom } from '@/db/storage';
 import { useGameStore, setBroadcast } from '@/hooks/useGameStore';
 import { createTransport } from '@/services/network/transport';
 import { TransportType, NetworkEvent } from '@/constants/types';
@@ -53,6 +53,30 @@ export default function RootLayout() {
         await transport.broadcast({ type: 'player-joined', player } as NetworkEvent);
       } catch (err) {
         console.error('Vapz: failed to broadcast player-joined', err);
+      }
+
+      // If this device was already in a room, restore it so a crash/relaunch
+      // doesn't lose the night. Also push full state so guests can resync.
+      if (roomId) {
+        try {
+          const room = await getRoom(roomId);
+          if (room && room.players.some((p) => p.id === player.id)) {
+            void transport.broadcast({ type: 'sync-state', state: {
+              player,
+              connectedPlayers: room.players,
+              roomId,
+              gameId: room.gameId,
+              status: room.status,
+              impostorRoles: room.gameState?.impostorRoles,
+              impostorWordPair: room.gameState?.impostorWordPair,
+              impostorFellows: room.gameState?.impostorFellows,
+              votes: room.gameState?.votes,
+              voteRevealed: room.gameState?.voteRevealed,
+            } } as NetworkEvent);
+          }
+        } catch (err) {
+          console.error('Vapz: failed to restore room', err);
+        }
       }
     };
 

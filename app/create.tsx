@@ -7,8 +7,9 @@ import { useGameStore } from '@/hooks/useGameStore';
 import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import type { Player as PlayerData } from '@/constants/types';
-import { savePlayer } from '@/db/storage';
+import { savePlayer, saveRoom } from '@/db/storage';
 import { impactAsync } from '@/utils/haptics';
+import { QRCode } from '@/components/qr/QRCode';
 
 export default function Create() {
   const router = useRouter();
@@ -48,6 +49,15 @@ export default function Create() {
       status: 'waiting',
     });
     savePlayer(me);
+    void saveRoom({
+      id: code,
+      name: roomName.trim() || 'Game Night',
+      hostId: me.id,
+      players: [me],
+      gameState: {},
+      createdAt: Date.now(),
+      status: 'waiting',
+    });
     router.push('/hub');
   };
 
@@ -89,7 +99,7 @@ export default function Create() {
           <View style={styles.qrContent}>
             <Text style={TYPOGRAPHY.headingMedium}>{code}</Text>
             <Text style={TYPOGRAPHY.bodyMedium}>4-Digit Room Code</Text>
-            <View style={styles.qrPlaceholder} />
+            <QRCode value={code} size={200} />
             <Text style={TYPOGRAPHY.bodySmall}>Friends scan this or type the code</Text>
           </View>
         </View>

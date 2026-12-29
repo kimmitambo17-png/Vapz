@@ -28,6 +28,58 @@ if (Platform.OS !== 'web') {
 
 const DEFAULT_TCP_PORT = 49152;
 
+// ---------- Length-prefixed framing (TCP is a stream, not message-based) ----------
+const ENC = new TextEncoder();
+const DEC = new TextDecoder();
+
+function frameEvent(event: NetworkEvent): Uint8Array {
+  const payload = ENC.encode(eventToJson(event));
+  const len = new Uint8Array(4);
+  len[0] = (payload.length >>> 24) & 0xff;
+  len[1] = (payload.length >>> 16) & 0xff;
+  len[2] = (payload.length >>> 8) & 0xff;
+  len[3] = payload.length & 0xff;
+  const out = new Uint8Array(4 + payload.length);
+  out.set(len, 0);
+  out.set(payload, 4);
+  return out;
+}
+
+// Buffers raw TCP chunks and emits complete, framed events.
+export class EventFramer {
+  private buffer = new Uint8Array(0);
+  private onEvent: (e: NetworkEvent) => void;
+
+  constructor(onEvent: (e: NetworkEvent) => void) {
+    this.onEvent = onEvent;
+  }
+
+  feed(chunk: string | Uint8Array | ArrayBuffer) {
+    const bytes = typeof chunk === 'string' ? ENC.encode(chunk)
+      : chunk instanceof Uint8Array ? chunk
+      : new Uint8Array(chunk);
+    const buf = new Uint8Array(this.buffer.length + bytes.length);
+    buf.set(this.buffer, 0);
+    buf.set(bytes, this.buffer.length);
+    this.buffer = buf;
+    while (this.buffer.length >= 4) {
+      const len =
+        (this.buffer[0] << 24) | (this.buffer[1] << 16) | (this.buffer[2] << 8) | this.buffer[3];
+      if (len < 0 || len > 1024 * 1024) {
+        this.buffer = this.buffer.slice(1); // resync on garbage
+        continue;
+      }
+      if (this.buffer.length < 4 + len) break;
+      const raw = DEC.decode(this.buffer.slice(4, 4 + len));
+      this.buffer = this.buffer.slice(4 + len);
+      const parsed = jsonToEvent(raw);
+      if (parsed) this.onEvent(parsed);
+    }
+  }
+
+  reset() { this.buffer = new Uint8Array(0); }
+}
+
 // ============================================================================
 // 1. TCP LAN Transport (Native Mobile — Host & Client)
 // ============================================================================
@@ -42,6 +94,7 @@ export class TcpLanTransport implements Transport {
   private isHost = false;
   private connecting = false;
   private connected = false;
+  private framer: EventFramer | null = null;
 
   async connect({
     roomId,
@@ -59,6 +112,8 @@ export class TcpLanTransport implements Transport {
       return;
     }
 
+    this.framer = new EventFramer((e) => this.listeners.forEach((l) => l(e)));
+
     if (isHost) {
       this.startHostServer();
     } else {
@@ -73,9 +128,7 @@ export class TcpLanTransport implements Transport {
       this.server = TcpModule.createServer((socket: any) => {
         this.clients.add(socket);
         socket.on('data', (data: any) => {
-          const text = typeof data === 'string' ? data : data.toString?.() ?? '';
-          const parsed = jsonToEvent(text);
-          if (parsed) this.listeners.forEach((l) => l(parsed));
+          if (this.framer) this.framer.feed(data);
         });
         socket.on('close', () => this.clients.delete(socket));
         socket.on('error', () => this.clients.delete(socket));
@@ -120,9 +173,7 @@ export class TcpLanTransport implements Transport {
         },
       );
       this.socket.on('data', (data: any) => {
-        const text = typeof data === 'string' ? data : data.toString?.() ?? '';
-        const parsed = jsonToEvent(text);
-        if (parsed) this.listeners.forEach((l) => l(parsed));
+        if (this.framer) this.framer.feed(data);
       });
       this.socket.on('close', () => {
         this.connected = false;
@@ -141,19 +192,19 @@ export class TcpLanTransport implements Transport {
 
   // ---------- Client & Host send ----------
   async send(event: NetworkEvent) {
-    const payload = eventToJson(event);
+    const framed = frameEvent(event);
     if (this.isHost) {
       // Host broadcasts to every connected client.
       this.clients.forEach((s: any) => {
         try {
-          s.write(payload);
+          s.write(framed);
         } catch {
           // swallow per-client write failures
         }
       });
     } else if (this.socket) {
       try {
-        this.socket.write(payload);
+        this.socket.write(framed);
       } catch {
         // write failed; reconnect loop will retry
       }

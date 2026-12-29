@@ -16,7 +16,8 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Vapz needs camera access to scan room QR codes."
+        "NSCameraUsageDescription": "Vapz needs camera access to scan room QR codes.",
+        "NSLocalNetworkUsageDescription": "Vapz needs local network access to host and join game rooms over your hotspot/Wi-Fi."
       }
     },
     "android": {

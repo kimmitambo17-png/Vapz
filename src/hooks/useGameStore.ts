@@ -31,7 +31,9 @@ interface GameState {
   voteRevealed: boolean;
   voteTally: Record<string, number>;
   impostorRoles: Record<string, string>;
+  impostorFellows: string[]; // fellow impostor ids visible only to impostors
   charadesResults: Record<string, 'got-it' | 'passed'>;
+  playerChoices: Record<string, 'truth' | 'dare'>;
   charadesRegion: 'Kenya' | 'Global' | null;
   charadesCategory: string | null;
   impostorWordPair: ImpostorWordPair | null;
@@ -57,10 +59,11 @@ interface GameState {
   resetShuffleQueues: () => void;
   clearCard: () => void;
   setTurn: (id: string | null) => void;
+  setChoice: (playerId: string, choice: 'truth' | 'dare') => void;
   castVote: (voterId: string, targetId: string) => void;
-  revealVotes: () => void;
+  revealVotes: (votesOverride?: Record<string, string>) => void;
   resetVotes: () => void;
-  setRoles: (roles: Record<string, string>, wordPair?: ImpostorWordPair) => void;
+  setRoles: (roles: Record<string, string>, wordPair?: ImpostorWordPair | null, fellows?: string[]) => void;
   setCharadesSelection: (region: 'Kenya' | 'Global', category: string | null) => void;
   addCharadesResult: (word: string, result: 'got-it' | 'passed') => void;
   setTimer: (seconds: number) => void;
@@ -88,7 +91,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   voteRevealed: false,
   voteTally: {},
   impostorRoles: {},
+  impostorFellows: [],
   charadesResults: {},
+  playerChoices: {},
   charadesRegion: null,
   charadesCategory: null,
   impostorWordPair: null,
@@ -168,15 +173,18 @@ export const useGameStore = create<GameState>((set, get) => ({
   resetShuffleQueues: () => set({ shuffleQueues: {} }),
   clearCard: () => set({ drawnCard: null }),
   setTurn: (id) => set({ currentTurnPlayerId: id }),
+  setChoice: (playerId, choice) => set((s) => ({ playerChoices: { ...s.playerChoices, [playerId]: choice } })),
   castVote: (voterId, targetId) => set((s) => ({ votes: { ...s.votes, [voterId]: targetId } })),
-  revealVotes: () => {
+  resetVotes: () => set({ votes: {}, voteRevealed: false, voteTally: {} }),
+  revealVotes: (votesOverride?: Record<string, string>) => {
     const { votes } = get();
+    const source = votesOverride ?? votes;
     const tally: Record<string, number> = {};
-    Object.values(votes).forEach((t) => { tally[t] = (tally[t] || 0) + 1; });
+    Object.values(source).forEach((t) => { tally[t] = (tally[t] || 0) + 1; });
     set({ voteRevealed: true, voteTally: tally });
   },
-  resetVotes: () => set({ votes: {}, voteRevealed: false, voteTally: {} }),
-  setRoles: (roles, wordPair) => set({ impostorRoles: roles, impostorWordPair: wordPair ?? null }),
+  setRoles: (roles, wordPair, fellows) => set({ impostorRoles: roles, impostorWordPair: wordPair ?? null, impostorFellows: fellows ?? [] }),
+  // NOTE: setRoles type is (roles, wordPair, fellows) so wordPair must be undefined, not null.
   setCharadesSelection: (region, category) => set({ charadesRegion: region, charadesCategory: category }),
   addCharadesResult: (word, result) => set((s) => ({ charadesResults: { ...s.charadesResults, [word]: result } })),
   setTimer: (seconds) => set({ timerSeconds: seconds }),
@@ -192,31 +200,53 @@ export const useGameStore = create<GameState>((set, get) => ({
     return Promise.resolve();
   },
   handleEvent: (e) => {
-    const { removePlayer, addPlayer, updatePlayer, setGame, setDeck, setTurn, castVote, revealVotes, resetVotes, setRoles, addCharadesResult, setLives, spinBottle } = get();
+    const { removePlayer, addPlayer, updatePlayer, setGame, setDeck, setTurn, setChoice, castVote, revealVotes, resetVotes, setRoles, setPlayer, setRoomId, setStatus, addCharadesResult, setLives, spinBottle } = get();
     switch (e.type) {
       case 'player-joined': addPlayer(e.player); break;
       case 'player-left': removePlayer(e.playerId); break;
       case 'game-selected': setGame(e.gameId); break;
       case 'seat-assigned': updatePlayer(e.playerId, { seatAngle: e.angle }); break;
       case 'bottle-spin': spinBottle(e.angle); setTurn(e.targetPlayerId); break;
-      case 'choice-made': setTurn(e.playerId); break;
+      case 'choice-made': setChoice(e.playerId, e.choice); setTurn(e.playerId); break;
       case 'card-drawn': setDeck([e.card]); set(() => ({ drawnCard: e.card })); break;
       case 'dare-submitted': break;
       case 'lives-updated': setLives(e.playerId, e.lives); break;
       case 'vote-cast': castVote(e.voterId, e.targetId); break;
-      case 'vote-reveal': revealVotes(); break;
+      case 'vote-reveal': revealVotes(e.votes as unknown as Record<string, string>); break;
       case 'vote-reset': resetVotes(); break;
-      case 'impostor-reveal': setRoles(e.roles, e.wordPair); break;
+      case 'impostor-reveal':
+        // Host authoritative full map: only the moderator gets the whole map.
+        if (get().player?.isHost) setRoles(e.roles, e.wordPair ?? undefined, Object.entries(e.roles).filter(([, r]) => r === 'Impostor').map(([id]) => id));
+        break;
+      case 'impostor-role-assigned': {
+        // Each guest gets only their own role + fellow impostors.
+        if (e.playerId !== get().player?.id) break;
+        const fellows = e.fellowImpostors?.filter((id) => id !== e.playerId) ?? [];
+        setRoles({ [e.playerId]: e.role }, e.wordPair ?? null, fellows);
+        break;
+      }
       case 'charades-result': addCharadesResult(e.word, e.result); break;
-      case 'sync-state': break;
+      case 'sync-state': {
+        // Host broadcasts full state so guests can recover after reconnect.
+        if (e.state?.player) setPlayer(e.state.player);
+        if (e.state?.connectedPlayers) set({ connectedPlayers: e.state.connectedPlayers });
+        if (e.state?.roomId) setRoomId(e.state.roomId);
+        if (e.state?.gameId) setGame(e.state.gameId);
+        if (e.state?.impostorRoles) setRoles(e.state.impostorRoles, e.state.impostorWordPair ?? undefined, e.state.impostorFellows ?? []);
+        if (e.state?.votes) set({ votes: e.state.votes, voteRevealed: Boolean(e.state.voteRevealed) });
+        if (e.state?.status) setStatus(e.state.status);
+        if (e.state?.deck) setDeck(e.state.deck);
+        if (e.state?.drawnCard) set(() => ({ drawnCard: e.state.drawnCard }));
+        break;
+      }
       case 'reconnect': break;
     }
   },
   reset: () => set({
     room: null, roomId: null, player: null, isHost: false, connectedPlayers: [], gameId: null,
     settings: DEFAULT_SETTINGS, deck: [], drawnCard: null, currentTurnPlayerId: null,
-    votes: {}, voteRevealed: false, voteTally: {}, impostorRoles: {}, impostorWordPair: null, charadesResults: {},
-    charadesRegion: null, charadesCategory: null,
+    votes: {}, voteRevealed: false, voteTally: {}, impostorRoles: {}, impostorFellows: [], impostorWordPair: null, charadesResults: {},
+    playerChoices: {}, charadesRegion: null, charadesCategory: null,
     timerSeconds: 0, status: 'waiting', bottleAngle: 0, bottleSpinning: false,     lives: {}, shuffleQueues: {},
   }),
 }));

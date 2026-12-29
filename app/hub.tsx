@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { FlatList, StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -6,6 +6,7 @@ import { useGameStore } from '@/hooks/useGameStore';
 import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { GameId } from '@/constants/types';
+import { saveRoom } from '@/db/storage';
 
 const GAMES: { id: GameId; title: string; subtitle: string; icon: string; gradient: string[] }[] = [
   { id: 'charades', title: 'Charades', subtitle: 'Hold on forehead', icon: '🎭', gradient: [COLORS.coral, COLORS.berry] },
@@ -17,11 +18,21 @@ const GAMES: { id: GameId; title: string; subtitle: string; icon: string; gradie
 
 export default function Hub() {
   const router = useRouter();
-  const { isHost, connectedPlayers, gameId, setGame, broadcast, settings, setSettings } = useGameStore();
+  const { roomId, isHost, connectedPlayers, gameId, setGame, broadcast, settings, setSettings, room } = useGameStore();
 
   useEffect(() => {
     if (!isHost && gameId) router.replace(`/games/${gameId}`);
   }, [gameId, isHost, router]);
+
+  // Persist the room whenever the host picks a game so a reconnect can restore it.
+  React.useEffect(() => {
+    if (!isHost || !roomId || !room) return;
+    void saveRoom({
+      ...room,
+      gameId: gameId ?? undefined,
+      status: gameId ? 'playing' : 'waiting',
+    });
+  }, [isHost, roomId, room, gameId]);
 
   return (
     <SafeAreaView style={baseStyles.screen}>
