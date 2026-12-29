@@ -1,0 +1,21 @@
+# Expo / React Native
+.expo/
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.local
+*.env*
+ios/
+android/
+.web/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp

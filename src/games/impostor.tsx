@@ -1,0 +1,235 @@
+import React, { useCallback, useMemo } from 'react';
+import { StyleSheet, View, Text, TouchableOpacity, FlatList } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useGameStore } from '@/hooks/useGameStore';
+import { ImpostorWordPair } from '@/constants/types';
+import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
+import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
+import { impactAsync } from '@/utils/haptics';
+import { impostorWordPairs } from '@/data/decks/impostorWords';
+
+export function Impostor() {
+  const { player, isHost, connectedPlayers, broadcast, impostorRoles, impostorWordPair, votes, voteRevealed, castVote, revealVotes, setRoles, setStatus, settings, drawFromQueue } = useGameStore();
+
+  const [manualImpostors, setManualImpostors] = React.useState<number | null>(null);
+
+  const recommended = Math.max(1, Math.round(connectedPlayers.length / 4));
+  const impostorCount = manualImpostors ?? recommended;
+
+  const startRoles = useCallback(async () => {
+    let wordPair: ImpostorWordPair;
+    try {
+      wordPair = await drawFromQueue(
+        impostorWordPairs,
+        'impostor|Global|All',
+        settings.playedHistoryCooldownDays,
+      );
+    } catch (error) {
+      console.error('Vapz: failed to draw an Impostor word pair', error);
+      return;
+    }
+    const ids = connectedPlayers.map((p) => p.id);
+    const shuffled = [...ids].sort(() => Math.random() - 0.5);
+    const roles: Record<string, string> = {};
+    shuffled.slice(0, impostorCount).forEach((id) => { roles[id] = 'Impostor'; });
+    ids.forEach((id) => { if (!roles[id]) roles[id] = 'Crewmate'; });
+    setRoles(roles, wordPair);
+    void broadcast({ type: 'impostor-reveal', roles, wordPair });
+    setStatus('playing');
+    impactAsync('Light');
+  }, [connectedPlayers, impostorCount, setRoles, broadcast, setStatus, drawFromQueue, settings.playedHistoryCooldownDays]);
+
+  const handleVote = useCallback((targetId: string) => {
+    if (!player) return;
+    broadcast({ type: 'vote-cast', voterId: player.id, targetId } as any);
+    castVote(player.id, targetId);
+    impactAsync('Light');
+  }, [player, broadcast, castVote]);
+
+  const revealVotesHandler = useCallback(() => {
+    broadcast({ type: 'vote-reveal', votes } as any);
+    revealVotes();
+    setStatus('playing');
+  }, [broadcast, revealVotes, votes, setStatus]);
+
+  const tally = useMemo(() => {
+    const t: Record<string, number> = {};
+    Object.values(votes).forEach((targetId) => {
+      const name = connectedPlayers.find((p) => p.id === targetId)?.name ?? 'Unknown';
+      t[name] = (t[name] || 0) + 1;
+    });
+    return t;
+  }, [votes, connectedPlayers]);
+
+  const myRole = impostorRoles[player?.id ?? ''];
+  const fellowImpostors = connectedPlayers.filter((p) => p.id !== player?.id && impostorRoles[p.id] === 'Impostor');
+
+  return (
+    <SafeAreaView style={baseStyles.screen}>
+      <View style={styles.header}>
+        <Text style={TYPOGRAPHY.headingMedium}>Impostor</Text>
+        <Text style={TYPOGRAPHY.bodyMedium}>{connectedPlayers.length} players · recommended impostors: {recommended}</Text>
+      </View>
+
+      {!myRole && isHost && (
+        <View style={styles.rolesSetup}>
+          <Text style={TYPOGRAPHY.headingMedium}>Moderator: deal roles</Text>
+          <Text style={TYPOGRAPHY.bodyMedium}>Impostors needed: {impostorCount}</Text>
+          <View style={styles.countRow}>
+            {Array.from({ length: Math.max(recommended, 1) }).map((_, i) => (
+              <TouchableOpacity
+                key={i}
+                style={[styles.countBtn, manualImpostors === i + 1 && styles.countActive]}
+                onPress={() => setManualImpostors(i + 1)}
+                activeOpacity={0.8}
+              >
+                <Text style={TYPOGRAPHY.badge}>{i + 1}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <TouchableOpacity style={styles.startBtn} onPress={startRoles} activeOpacity={0.85}>
+            <Text style={TYPOGRAPHY.button}>Deal Roles</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {!myRole && !isHost && (
+        <View style={styles.rolesSetup}>
+          <Text style={TYPOGRAPHY.headingMedium}>Waiting for the moderator to deal roles…</Text>
+        </View>
+      )}
+
+      {myRole === 'Impostor' && (
+        <View style={styles.roleCard}>
+          <Text style={TYPOGRAPHY.headingLarge}>You are an Impostor!</Text>
+          {impostorWordPair && (
+            <View style={styles.wordBlock}>
+              <Text style={styles.wordCategory}>{impostorWordPair.category}</Text>
+              <Text style={styles.secretWord}>{impostorWordPair.impostorWord}</Text>
+            </View>
+          )}
+          <Text style={TYPOGRAPHY.bodyMedium}>Coordinate with fellow impostors:</Text>
+          {fellowImpostors.map((p) => (
+            <Text key={p.id} style={TYPOGRAPHY.bodyLarge}>• {p.name}</Text>
+          ))}
+        </View>
+      )}
+
+      {myRole === 'Crewmate' && (
+        <View style={[styles.roleCard, styles.crewCard]}>
+          <Text style={TYPOGRAPHY.headingLarge}>You are a Crewmate!</Text>
+          {impostorWordPair && (
+            <View style={styles.wordBlock}>
+              <Text style={styles.wordCategory}>{impostorWordPair.category}</Text>
+              <Text style={styles.secretWord}>{impostorWordPair.crewWord}</Text>
+            </View>
+          )}
+          <Text style={TYPOGRAPHY.bodyMedium}>Watch the impostors. Vote wisely when the moderator starts.</Text>
+          <TouchableOpacity style={styles.privacyBtn} onPress={() => impactAsync('Light')} activeOpacity={0.8}>
+            <Text style={TYPOGRAPHY.badge}>🔒 Tap to hide your name</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {myRole && (
+        <View style={styles.voteSection}>
+          <Text style={TYPOGRAPHY.headingSmall}>Cast your secret vote</Text>
+          <FlatList
+            data={connectedPlayers.filter((p) => p.id !== player?.id)}
+            keyExtractor={(i) => i.id}
+            renderItem={({ item }) => (
+              <TouchableOpacity style={styles.voteRow} onPress={() => handleVote(item.id)} activeOpacity={0.7}>
+                <Text style={TYPOGRAPHY.bodyMedium}>{item.name}</Text>
+                <Text style={TYPOGRAPHY.badge}>Vote →</Text>
+              </TouchableOpacity>
+            )}
+          />
+          {isHost && !voteRevealed && (
+            <TouchableOpacity style={styles.revealBtn} onPress={revealVotesHandler} activeOpacity={0.85}>
+              <Text style={TYPOGRAPHY.button}>Reveal Votes</Text>
+            </TouchableOpacity>
+          )}
+          {voteRevealed && (
+            <View style={styles.results}>
+              {Object.entries(tally).map(([name, v]) => (
+                <View key={name} style={styles.resultRow}>
+                  <Text style={TYPOGRAPHY.bodyMedium}>{name}</Text>
+                  <Text style={TYPOGRAPHY.badge}>{v} vote{v !== 1 ? 's' : ''}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { padding: SPACING.lg },
+  rolesSetup: { alignItems: 'center', padding: SPACING.lg },
+  countRow: { flexDirection: 'row', gap: SPACING.sm, marginVertical: SPACING.md },
+  countBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  countActive: { backgroundColor: COLORS.indigo, borderColor: COLORS.indigo },
+  startBtn: {
+    backgroundColor: COLORS.coral,
+    borderRadius: BORDER_RADIUS.pill,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    ...SHADOW.medium,
+    marginTop: SPACING.md,
+  },
+  roleCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: BORDER_RADIUS.lg,
+    padding: SPACING.lg,
+    margin: SPACING.lg,
+    ...SHADOW.medium,
+  },
+  crewCard: { borderWidth: 3, borderColor: COLORS.green },
+  wordBlock: { marginVertical: SPACING.md, padding: SPACING.md, backgroundColor: COLORS.surfaceElevated, borderRadius: BORDER_RADIUS.md },
+  wordCategory: { color: COLORS.textSecondary, fontSize: 12, marginBottom: SPACING.xs },
+  secretWord: { color: COLORS.textPrimary, fontSize: 20, fontWeight: '800' },
+  privacyBtn: {
+    marginTop: SPACING.md,
+    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: BORDER_RADIUS.pill,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs,
+    alignSelf: 'flex-start',
+  },
+  voteSection: { padding: SPACING.lg },
+  voteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surface,
+    borderRadius: BORDER_RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    marginBottom: SPACING.sm,
+    ...SHADOW.light,
+  },
+  revealBtn: {
+    backgroundColor: COLORS.indigo,
+    borderRadius: BORDER_RADIUS.pill,
+    paddingVertical: SPACING.md,
+    alignItems: 'center',
+    ...SHADOW.medium,
+    marginTop: SPACING.md,
+  },
+  results: { marginTop: SPACING.md },
+  resultRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: SPACING.sm,
+  },
+});
