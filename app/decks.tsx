@@ -7,11 +7,10 @@ import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { Card, DeckCategory } from '@/constants/types';
 import { globalcards } from '@/data/decks/global';
-import { kenyacards } from '@/data/decks/kenya50';
+import { kenya50Cards } from '@/data/decks/kenya50';
 import { saveCard, getCards, getDecks, deleteCard } from '@/db/storage';
 import { impactAsync } from '@/utils/haptics';
 import { downloadRemoteDeckPacks } from '@/services/packSync';
-import { kenyaCharadesExpansion, globalCharadesExpansion } from '@/data/decks/charadesExpansion';
 
 export default function Decks() {
   const router = useRouter();
@@ -26,7 +25,7 @@ export default function Decks() {
   const [downloading, setDownloading] = useState(false);
   const [packMessage, setPackMessage] = useState('');
 
-  const allCards: Card[] = [...kenyacards, ...globalcards, ...kenyaCharadesExpansion, ...globalCharadesExpansion];
+  const allCards: Card[] = [...kenya50Cards, ...globalcards];
 
   const loadCustom = async () => {
     try {

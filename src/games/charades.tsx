@@ -6,8 +6,7 @@ import { useGameStore } from '@/hooks/useGameStore';
 import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { globalcards } from '@/data/decks/global';
-import { kenyacards } from '@/data/decks/kenya50';
-import { globalCharadesExpansion, kenyaCharadesExpansion } from '@/data/decks/charadesExpansion';
+import { kenya50Cards } from '@/data/decks/kenya50';
 import { getCards, getDecks, getSetting } from '@/db/storage';
 import { Card } from '@/constants/types';
 import { impactAsync } from '@/utils/haptics';
@@ -21,8 +20,8 @@ type TiltDirection = 'none' | 'up' | 'down';
 type Sensitivity = 'Low' | 'Medium' | 'High';
 
 const regionCards: Record<Region, Card[]> = {
-  Kenya: [...kenyacards, ...kenyaCharadesExpansion],
-  Global: [...globalcards, ...globalCharadesExpansion],
+  Kenya: kenya50Cards,
+  Global: globalcards,
 };
 
 const DEFAULT_TIMER_SECONDS = 60;
