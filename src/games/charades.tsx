@@ -11,25 +11,36 @@ import { globalCharadesExpansion, kenyaCharadesExpansion } from '@/data/decks/ch
 import { getCards, getDecks, getSetting } from '@/db/storage';
 import { Card } from '@/constants/types';
 import { impactAsync } from '@/utils/haptics';
+import { CategoryArt } from '@/constants/categoryArt';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { Accelerometer } from 'expo-sensors';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type Region = 'Kenya' | 'Global';
-type PickerStep = 'region' | 'category' | 'playing';
+type TiltDirection = 'none' | 'up' | 'down';
+type Sensitivity = 'Low' | 'Medium' | 'High';
 
 const regionCards: Record<Region, Card[]> = {
   Kenya: [...kenyacards, ...kenyaCharadesExpansion],
   Global: [...globalcards, ...globalCharadesExpansion],
 };
 
+const DEFAULT_TIMER_SECONDS = 60;
+const TIMER_SETTING = 'charades-round-timer-seconds';
+const SENSITIVITY_SETTING = 'charades-tilt-sensitivity';
+const TIMER_OPTIONS = [30, 45, 60, 90, 120] as const;
+
 export function Charades() {
   const { charadesResults, addCharadesResult, setTimer, setStatus, settings, setSettings, setCharadesSelection, drawFromQueue } = useGameStore();
-  const [step, setStep] = useState<PickerStep>('region');
+  const [step, setStep] = useState<'region' | 'category' | 'playing' | 'setup'>('region');
   const [selectedRegion, setSelectedRegion] = useState<Region | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [timerSeconds, setTimerSeconds] = useState<number>(DEFAULT_TIMER_SECONDS);
+  const [tiltSensitivity, setTiltSensitivity] = useState<Sensitivity>('Medium');
   const [customCards, setCustomCards] = useState<Card[]>([]);
   const [packCards, setPackCards] = useState<Card[]>([]);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [timeLeft, setTimeLeft] = useState(60);
+  const [timeLeft, setTimeLeft] = useState(0);
   const [roundActive, setRoundActive] = useState(false);
   const wordRef = useRef('');
   const hintRef = useRef('');
@@ -37,7 +48,18 @@ export function Charades() {
   const roundScopeRef = useRef('');
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const nextRoundRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const baselineRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const tiltStateRef = useRef<TiltDirection>('none');
+  const tiltTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialIncludeCustomCards = useRef(settings.includeCustomCards);
+
+  const thresholdForSensitivity = useMemo(() => {
+    switch (tiltSensitivity) {
+      case 'Low': return 7;
+      case 'High': return 4;
+      default: return 5.5;
+    }
+  }, [tiltSensitivity]);
 
   useEffect(() => {
     let active = true;
@@ -47,6 +69,8 @@ export function Charades() {
       getCards({ customOnly: true }),
       getCards(),
       getDecks(),
+      AsyncStorage.getItem(TIMER_SETTING).then((v) => (v ? setTimerSeconds(Number(v)) : undefined)),
+      AsyncStorage.getItem(SENSITIVITY_SETTING).then((v) => (v ? setTiltSensitivity(v as Sensitivity) : undefined)),
     ]).then(([includeCustomCards, playedHistoryCooldownDays, savedCustomCards, storedCards, installedDecks]) => {
       if (!active) return;
       setSettings({ includeCustomCards, playedHistoryCooldownDays });
@@ -79,6 +103,13 @@ export function Charades() {
     return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [cardsForRegion]);
 
+  const persistTimer = useCallback(async (seconds: number) => {
+    await AsyncStorage.setItem(TIMER_SETTING, String(seconds));
+  }, []);
+  const persistSensitivity = useCallback(async (s: Sensitivity) => {
+    await AsyncStorage.setItem(SENSITIVITY_SETTING, s);
+  }, []);
+
   const endRound = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
@@ -99,9 +130,11 @@ export function Charades() {
       setRoundActive(false);
       return;
     }
+    baselineRef.current = null;
+    tiltStateRef.current = 'none';
     setRoundActive(true);
-    setTimeLeft(60);
-    setTimer(60);
+    setTimeLeft(timerSeconds);
+    setTimer(timerSeconds);
     setStatus('playing');
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => {
@@ -111,7 +144,7 @@ export function Charades() {
       if (next === 0) endRound();
     }, 1000);
     impactAsync('Light');
-  }, [drawFromQueue, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound]);
+  }, [drawFromQueue, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound, timerSeconds]);
 
   const addResult = useCallback((result: 'got-it' | 'passed') => {
     if (!timerRef.current) return;
@@ -127,27 +160,81 @@ export function Charades() {
 
   const handleCorrect = useCallback(() => addResult('got-it'), [addResult]);
   const handlePass = useCallback(() => addResult('passed'), [addResult]);
+  const handlePause = useCallback(() => {
+    if (!roundActive) return;
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    setRoundActive(false);
+  }, [roundActive]);
+  const handleRecalibrate = useCallback(() => {
+    baselineRef.current = null;
+    tiltStateRef.current = 'none';
+    impactAsync('Light');
+  }, []);
+
+  const updateTilt = useCallback(({ x, y, z }: { x: number; y: number; z: number }) => {
+    if (!roundActive) return;
+    if (!baselineRef.current) {
+      baselineRef.current = { x, y, z };
+      return;
+    }
+    const b = baselineRef.current;
+    const dx = x - b.x;
+    const dy = y - b.y;
+    const dz = z - b.z;
+    // Magnitude of deviation from neutral forehead baseline.
+    const deviation = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const threshold = thresholdForSensitivity * 0.9;
+    let dir: TiltDirection = 'none';
+    if (deviation > threshold) {
+      // Forward/down tilt (forehead down) -> Correct; backward/up tilt -> Pass.
+      // x/y/z is the raw accelerometer; we compare against the calibrated baseline.
+      if (Math.abs(dy) > Math.abs(dz)) dir = dy < 0 ? 'down' : 'up';
+      else dir = dz > 0 ? 'down' : 'up';
+    }
+    if (dir !== 'none' && dir !== tiltStateRef.current) {
+      tiltStateRef.current = dir;
+      if (tiltTimerRef.current) clearTimeout(tiltTimerRef.current);
+      tiltTimerRef.current = setTimeout(() => {
+        if (tiltStateRef.current === dir) {
+          if (dir === 'down') handleCorrect();
+          else handlePass();
+          tiltStateRef.current = 'none';
+          baselineRef.current = { x, y, z }; // re-baseline after a trigger
+        }
+      }, 300);
+    } else if (dir === 'none') {
+      tiltStateRef.current = 'none';
+      if (tiltTimerRef.current) clearTimeout(tiltTimerRef.current);
+    }
+  }, [roundActive, thresholdForSensitivity, handleCorrect, handlePass]);
+
+  const sensorsSupported = Platform.OS !== 'web';
 
   useEffect(() => {
-    if (step !== 'playing' || Platform.OS === 'web') return;
     let subscription: { remove: () => void } | null = null;
-    try {
-      const { Accelerometer } = require('expo-sensors') as typeof import('expo-sensors');
-      Accelerometer.setUpdateInterval(100);
-      subscription = Accelerometer.addListener(({ z }) => {
-        const dz = z - 9.81;
-        if (dz > 6) handleCorrect();
-        else if (dz < -6) handlePass();
-      });
-    } catch (error) {
-      console.error('Vapz: accelerometer unavailable', error);
+    if (step === 'playing' && sensorsSupported) {
+      (async () => {
+        try {
+          await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+        } catch {
+          await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.DEFAULT);
+        }
+      })();
+      Accelerometer.setUpdateInterval(50);
+      subscription = Accelerometer.addListener(updateTilt);
     }
     return () => {
       subscription?.remove();
       if (timerRef.current) clearInterval(timerRef.current);
       timerRef.current = null;
+      if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
+      nextRoundRef.current = null;
+      (async () => {
+        try { await ScreenOrientation.unlockAsync(); } catch { /* ignore */ }
+      })();
     };
-  }, [step, handleCorrect, handlePass]);
+  }, [step, sensorsSupported, updateTilt]);
 
   useEffect(() => () => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -165,7 +252,6 @@ export function Charades() {
     if (cards.length === 0) return;
     roundDeckRef.current = cards;
     roundScopeRef.current = `charades|${selectedRegion}|${category ?? 'All Categories'}`;
-    setSelectedCategory(category);
     setCharadesSelection(selectedRegion, category);
     setStep('playing');
     startRound();
@@ -192,11 +278,16 @@ export function Charades() {
               <View style={styles.regionOptions}>
                 {(['Kenya', 'Global'] as const).map((region) => (
                   <TouchableOpacity key={region} style={styles.regionCard} onPress={() => chooseRegion(region)} activeOpacity={0.82}>
-                    <Text style={styles.regionTitle}>{region === 'Kenya' ? 'Kenya @ 50' : 'Global'}</Text>
-                    <Text style={styles.regionDescription}>
-                      {region === 'Kenya' ? 'Sheng, culture, food, sports and everyday life' : 'Movies, music, actions, throwbacks and more'}
-                    </Text>
-                    <Text style={styles.cardCount}>{regionCardCount(region)} cards</Text>
+                    <View style={styles.regionArtWrap}>
+                      <CategoryArt category={region === 'Kenya' ? 'Kenya @ 50' : 'Global'} size={44} />
+                    </View>
+                    <View>
+                      <Text style={styles.regionTitle}>{region === 'Kenya' ? 'Kenya @ 50' : 'Global'}</Text>
+                      <Text style={styles.regionDescription}>
+                        {region === 'Kenya' ? 'Sheng, culture, food, sports and everyday life' : 'Movies, music, actions, throwbacks and more'}
+                      </Text>
+                      <Text style={styles.cardCount}>{regionCardCount(region)} cards</Text>
+                    </View>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -218,17 +309,24 @@ export function Charades() {
               <ActivityIndicator color={COLORS.coral} style={styles.loader} />
             ) : (
               <View style={styles.categoryList}>
-                <TouchableOpacity style={[styles.categoryCard, styles.shuffleCard]} onPress={() => startWithCategory(null)} activeOpacity={0.82}>
-                  <View>
-                    <Text style={styles.categoryTitle}>All Categories / Shuffle</Text>
-                    <Text style={styles.categoryHint}>Mix every category in this deck</Text>
+                <TouchableOpacity style={[styles.categoryCardColumn, styles.shuffleCard]} onPress={() => startWithCategory(null)} activeOpacity={0.82}>
+                  <View style={styles.categoryArtWrap}>
+                    <CategoryArt category="All Categories" size={64} />
                   </View>
-                  <Text style={styles.cardCount}>{cardsForRegion.length}</Text>
+                  <View style={styles.categoryTextCol}>
+                    <Text style={styles.categoryTitle}>All Categories / Shuffle</Text>
+                    <Text style={styles.categoryHint}>{cardsForRegion.length} cards · Mix every category</Text>
+                  </View>
                 </TouchableOpacity>
                 {categories.map(([category, count]) => (
-                  <TouchableOpacity key={category} style={styles.categoryCard} onPress={() => startWithCategory(category)} activeOpacity={0.82}>
-                    <Text style={styles.categoryTitle}>{category}</Text>
-                    <Text style={styles.cardCount}>{count}</Text>
+                  <TouchableOpacity key={category} style={styles.categoryCardColumn} onPress={() => startWithCategory(category)} activeOpacity={0.82}>
+                    <View style={styles.categoryArtWrap}>
+                      <CategoryArt category={category} size={64} />
+                    </View>
+                    <View style={styles.categoryTextCol}>
+                      <Text style={styles.categoryTitle}>{category}</Text>
+                      <Text style={styles.categoryHint}>{count} cards</Text>
+                    </View>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -236,15 +334,54 @@ export function Charades() {
           </>
         )}
 
+        {step === 'setup' && selectedRegion && (
+          <>
+            <View style={styles.header}>
+              <TouchableOpacity onPress={() => setStep('category')} style={styles.backButton}>
+                <Text style={styles.backText}>‹ Back to deck</Text>
+              </TouchableOpacity>
+              <Text style={TYPOGRAPHY.headingMedium}>Round Setup</Text>
+              <Text style={TYPOGRAPHY.bodyMedium}>Pick timer length and tilt feel before starting.</Text>
+            </View>
+            <View style={styles.setupCard}>
+              <Text style={TYPOGRAPHY.label}>Round Timer</Text>
+              <View style={styles.timerRow}>
+                {TIMER_OPTIONS.map((sec) => (
+                  <TouchableOpacity key={sec} style={[styles.timerBtn, timerSeconds === sec && styles.timerActive]} onPress={() => { setTimerSeconds(sec); void persistTimer(sec); }} activeOpacity={0.8}>
+                    <Text style={styles.timerBtnText}>{sec}s</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={TYPOGRAPHY.label}>Tilt Sensitivity</Text>
+              <View style={styles.timerRow}>
+                {(['Low', 'Medium', 'High'] as const).map((s) => (
+                  <TouchableOpacity key={s} style={[styles.timerBtn, tiltSensitivity === s && styles.timerActive]} onPress={() => { setTiltSensitivity(s); void persistSensitivity(s); }} activeOpacity={0.8}>
+                    <Text style={styles.timerBtnText}>{s}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TouchableOpacity style={styles.startSetupRound} onPress={() => { setStep('playing'); startRound(); }} activeOpacity={0.85}>
+                <Text style={TYPOGRAPHY.button}>Start Round</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
+
         {step === 'playing' && selectedRegion && (
           <>
             <View style={styles.header}>
+              <TouchableOpacity onPress={handlePause} style={styles.pauseBtn} activeOpacity={0.8}>
+                <Text style={TYPOGRAPHY.headingMedium}>||</Text>
+              </TouchableOpacity>
               <Text style={TYPOGRAPHY.headingMedium}>
                 Charades — {selectedRegion === 'Kenya' ? 'Kenya @ 50' : 'Global'}
               </Text>
-              <Text style={TYPOGRAPHY.bodyMedium}>
-                {selectedCategory ?? 'All Categories / Shuffle'} · {Platform.OS === 'web' ? 'Use the buttons to score or pass' : 'Hold the phone on your forehead'}
-              </Text>
+            </View>
+            <View style={styles.setupMini}>
+              <Text style={TYPOGRAPHY.bodySmall}>{timerSeconds}s round · {tiltSensitivity} tilt</Text>
+              <TouchableOpacity style={styles.recalibrateBtn} onPress={handleRecalibrate} activeOpacity={0.8}>
+                <Text style={TYPOGRAPHY.bodySmall}>Recalibrate</Text>
+              </TouchableOpacity>
             </View>
             <Text style={[TYPOGRAPHY.bodyMedium, styles.score]}>Score: {score}</Text>
             <View style={styles.timer}>
@@ -257,17 +394,23 @@ export function Charades() {
             </LinearGradient>
             <View style={styles.controls}>
               <TouchableOpacity style={[styles.zone, styles.zoneDown]} onPress={handleCorrect} activeOpacity={0.7}>
-                <Text style={TYPOGRAPHY.headingMedium}>{Platform.OS === 'web' ? 'Got It' : '↓ Tilt Down'}</Text>
-                <Text style={TYPOGRAPHY.bodySmall}>Correct +1 pt</Text>
+                <Text style={TYPOGRAPHY.headingMedium}>↓ Correct</Text>
+                <Text style={TYPOGRAPHY.bodySmall}>Tilt down</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.zone, styles.zoneUp]} onPress={handlePass} activeOpacity={0.7}>
-                <Text style={TYPOGRAPHY.headingMedium}>{Platform.OS === 'web' ? 'Pass' : '↑ Tilt Up'}</Text>
-                <Text style={TYPOGRAPHY.bodySmall}>Pass / Skip</Text>
+                <Text style={TYPOGRAPHY.headingMedium}>↑ Pass</Text>
+                <Text style={TYPOGRAPHY.bodySmall}>Tilt up</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.pauseZone} onPress={handlePause} activeOpacity={0.7}>
+                <Text style={TYPOGRAPHY.headingMedium}>|| Pause</Text>
               </TouchableOpacity>
             </View>
+            <TouchableOpacity style={styles.recalibrateZone} onPress={handleRecalibrate} activeOpacity={0.7}>
+              <Text style={TYPOGRAPHY.bodySmall}>Recalibrate neutral</Text>
+            </TouchableOpacity>
             {!roundActive && (
-              <TouchableOpacity style={styles.nextRound} onPress={startRound} activeOpacity={0.8}>
-                <Text style={TYPOGRAPHY.button}>Start Next Round</Text>
+              <TouchableOpacity style={styles.nextRound} onPress={() => setStep('setup')} activeOpacity={0.8}>
+                <Text style={TYPOGRAPHY.button}>New Round</Text>
               </TouchableOpacity>
             )}
             <View style={styles.summary}>
@@ -293,28 +436,53 @@ const styles = StyleSheet.create({
   content: { paddingBottom: SPACING.xl },
   header: { padding: SPACING.lg, alignItems: 'center', gap: SPACING.xs },
   regionOptions: { paddingHorizontal: SPACING.lg, gap: SPACING.md },
-  regionCard: { backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, ...SHADOW.medium },
-  regionTitle: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '800' },
-  regionDescription: { color: COLORS.textSecondary, marginTop: SPACING.xs },
-  cardCount: { color: COLORS.indigo, fontSize: 13, fontWeight: '700' },
-  categoryList: { paddingHorizontal: SPACING.lg, gap: SPACING.sm },
-  categoryCard: {
+  regionCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.md,
+    borderRadius: BORDER_RADIUS.lg,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: SPACING.md,
+    padding: SPACING.md,
+    ...SHADOW.medium,
+  },
+  regionArtWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
     ...SHADOW.light,
   },
-  shuffleCard: { backgroundColor: COLORS.surfaceElevated },
-  categoryTitle: { color: COLORS.textPrimary, fontWeight: '700' },
-  categoryHint: { color: COLORS.textSecondary, fontSize: 12, marginTop: SPACING.xs },
-  backButton: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
-  backText: { color: COLORS.indigo, fontWeight: '700' },
+  regionTitle: { color: COLORS.textPrimary, fontSize: 18, fontWeight: '800' },
+  regionDescription: { color: COLORS.textSecondary, marginTop: SPACING.xs },
+  cardCount: { color: COLORS.indigo, fontSize: 13, fontWeight: '700' },
   loader: { marginTop: SPACING.lg },
   error: { color: COLORS.coral, textAlign: 'center', marginHorizontal: SPACING.lg },
+  categoryList: { paddingHorizontal: SPACING.lg, gap: SPACING.md },
+  categoryCardColumn: {
+    backgroundColor: COLORS.surface,
+    borderRadius: BORDER_RADIUS.lg,
+    padding: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.md,
+    ...SHADOW.medium,
+  },
+  shuffleCard: { backgroundColor: COLORS.surfaceElevated },
+  categoryArtWrap: {
+    width: 80,
+    height: 80,
+    borderRadius: BORDER_RADIUS.lg,
+    backgroundColor: COLORS.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SHADOW.light,
+  },
+  categoryTextCol: { alignItems: 'center', gap: SPACING.xs },
+  categoryTitle: { color: COLORS.textPrimary, fontWeight: '700', textAlign: 'center', fontSize: 17 },
+  categoryHint: { color: COLORS.textSecondary, fontSize: 12, textAlign: 'center', fontWeight: '600' },
+  backButton: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
+  backText: { color: COLORS.indigo, fontWeight: '700' },
   score: { textAlign: 'center' },
   timer: { alignItems: 'center', marginVertical: SPACING.md },
   wordCard: {
@@ -334,6 +502,8 @@ const styles = StyleSheet.create({
   zone: { flex: 1, backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.lg, paddingVertical: SPACING.lg, alignItems: 'center', ...SHADOW.medium },
   zoneDown: { borderColor: COLORS.green, borderWidth: 2 },
   zoneUp: { borderColor: COLORS.orange, borderWidth: 2 },
+  pauseZone: { flex: 1, backgroundColor: COLORS.textSecondary, borderRadius: BORDER_RADIUS.lg, paddingVertical: SPACING.lg, alignItems: 'center', ...SHADOW.medium },
+  recalibrateZone: { alignItems: 'center', marginTop: SPACING.xs },
   summary: { padding: SPACING.lg },
   results: { marginTop: SPACING.md },
   nextRound: { alignSelf: 'center', backgroundColor: COLORS.indigo, borderRadius: BORDER_RADIUS.pill, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, marginTop: SPACING.md },
@@ -342,4 +512,13 @@ const styles = StyleSheet.create({
   passed: { borderLeftWidth: 4, borderLeftColor: COLORS.orange },
   word: { fontWeight: '700', color: COLORS.textPrimary, flex: 1 },
   badge: { fontSize: 11, fontWeight: '800', color: COLORS.indigo },
+  setupCard: { backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, marginHorizontal: SPACING.lg, ...SHADOW.medium },
+  setupMini: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: SPACING.lg, marginBottom: SPACING.sm },
+  timerRow: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'center', marginBottom: SPACING.md },
+  timerBtn: { backgroundColor: COLORS.surfaceElevated, borderRadius: BORDER_RADIUS.md, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, borderWidth: 1, borderColor: COLORS.border },
+  timerActive: { backgroundColor: COLORS.indigo, borderColor: COLORS.indigo },
+  timerBtnText: { color: COLORS.textSecondary, fontWeight: '700' },
+  startSetupRound: { backgroundColor: COLORS.coral, borderRadius: BORDER_RADIUS.pill, paddingVertical: SPACING.md, alignItems: 'center', ...SHADOW.medium, marginTop: SPACING.md },
+  pauseBtn: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
+  recalibrateBtn: { paddingVertical: SPACING.xs },
 });

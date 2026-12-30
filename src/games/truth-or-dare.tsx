@@ -9,6 +9,7 @@ import { SpinningBottle } from '@/components/bottle/SpinningBottle';
 import { SeatRing } from '@/components/seatring/SeatRing';
 import { FlipCard } from '@/components/cards/FlipCard';
 import { truthOrDareCards, droppedDareDeck } from '@/data/decks/truthOrDare';
+import { CategoryArt } from '@/constants/categoryArt';
 import { truthOrDareKenya } from '@/data/decks/truthOrDareKenya';
 import { friendGroupPromptExpansion, truthOrDareExpansion } from '@/data/decks/truthOrDareExpansion';
 import { getInstalledPackCards } from '@/services/packSync';
@@ -191,6 +192,7 @@ export function TruthOrDare() {
             front={<View style={styles.cardBack}><Text style={TYPOGRAPHY.badge}>FLIP TO REVEAL</Text></View>}
             back={<View style={styles.cardFront}>
               <Text style={styles.promptTier}>{drawnCard.tier ?? (drawnCard.intensity === 'Chill' ? 'Chill' : drawnCard.intensity === 'Wild' ? 'Party' : 'Bold')}</Text>
+              <View style={{ alignItems: 'center', marginBottom: SPACING.md }}><CategoryArt category={drawnCard.category} size={64} /></View>
               <Text style={[TYPOGRAPHY.headingMedium, { textAlign: 'center' }]}>{source === 'friends' ? `Friend Group: ${drawnCard.text}` : drawnCard.text}</Text>
             </View>}
             isFlipped={cardFlipped}

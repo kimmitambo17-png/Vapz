@@ -8,6 +8,7 @@ import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { impactAsync } from '@/utils/haptics';
 import { impostorWordPairs } from '@/data/decks/impostorWords';
 import { impostorWordPairsKenya } from '@/data/decks/impostorWordsKenya';
+import { CategoryArt } from '@/constants/categoryArt';
 
 export function Impostor() {
   const { player, isHost, connectedPlayers, broadcast, impostorRoles, impostorWordPair, votes, voteRevealed, castVote, revealVotes, resetVotes, setRoles, setStatus, impostorFellows, settings, drawFromQueue } = useGameStore();
@@ -136,6 +137,9 @@ export function Impostor() {
           <Text style={TYPOGRAPHY.headingLarge}>You are a Crewmate!</Text>
           {impostorWordPair && (
             <View style={styles.wordBlock}>
+              <View style={{ alignItems: 'center', marginBottom: SPACING.sm }}>
+                <CategoryArt category={impostorWordPair.category} size={52} />
+              </View>
               <Text style={styles.wordCategory}>{impostorWordPair.category}</Text>
               <Text style={styles.secretWord}>{impostorWordPair.crewWord}</Text>
             </View>

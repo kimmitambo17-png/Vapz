@@ -13,6 +13,7 @@ import { SpinningBottle } from '@/components/bottle/SpinningBottle';
 import { SeatRing } from '@/components/seatring/SeatRing';
 import { FlipCard } from '@/components/cards/FlipCard';
 import { impactAsync } from '@/utils/haptics';
+import { CategoryArt } from '@/constants/categoryArt';
 
 export function DrinkOrDare() {
   const { player, isHost, connectedPlayers, drawnCard, clearCard, broadcast, drawCard, drawFromQueue, setLives, settings, updatePlayer, spinBottle } = useGameStore();
@@ -160,7 +161,7 @@ export function DrinkOrDare() {
         <View style={styles.cardWrapper}>
           <FlipCard
             front={<View style={styles.cardBack}><Text style={TYPOGRAPHY.badge}>FLIP TO REVEAL</Text></View>}
-            back={<View style={styles.cardFront}><Text style={[TYPOGRAPHY.headingMedium, { textAlign: 'center' }]}>{drawnCard.text}</Text></View>}
+            back={<View style={styles.cardFront}><View style={{ alignItems: 'center', marginBottom: SPACING.md }}><CategoryArt category={drawnCard.category} size={64} /></View><Text style={[TYPOGRAPHY.headingMedium, { textAlign: 'center' }]}>{drawnCard.text}</Text></View>}
             isFlipped={cardFlipped}
           />
           <TouchableOpacity style={styles.closeCard} onPress={() => setCardFlipped((flipped) => !flipped)} activeOpacity={0.8}>

@@ -1,3 +1,4 @@
+﻿import "fast-text-encoding";
 import React from 'react';
 import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
@@ -112,3 +113,4 @@ export default function RootLayout() {
     </GestureHandlerRootView>
   );
 }
+
