@@ -33,6 +33,7 @@ const GAMES: {
   { id: 'drink-or-dare', title: 'Drink or Dare', subtitle: 'Dare it or use a life', icon: GlassWater, gradient: ['#C36E24', '#A94334'] },
   { id: 'impostor', title: 'Impostor', subtitle: 'Find the impostors', icon: ScanSearch, gradient: ['#5B4B76', '#473B61'] },
   { id: 'most-likely-to', title: 'Most Likely To', subtitle: 'Vote, then reveal', icon: Trophy, gradient: ['#A54657', '#74445F'] },
+  { id: 'act-it-out', title: 'Act It Out', subtitle: 'Pass the phone, act it out', icon: Drama, gradient: ['#BF4736', '#963642'] },
 ];
 
 export default function Home() {
@@ -91,7 +92,7 @@ export default function Home() {
 
             <View style={styles.gamesHeading}>
               <Text style={styles.sectionTitle}>Choose a game</Text>
-              <Text style={styles.gameCount}>5 ways to play</Text>
+              <Text style={styles.gameCount}>6 ways to play</Text>
             </View>
             <View style={styles.gamesGrid}>
               {GAMES.map((game) => (
@@ -102,7 +103,7 @@ export default function Home() {
                   icon={game.icon}
                   gradient={game.gradient}
                   badge={game.badge}
-                  onPress={() => router.push(`/games/${game.id}`)}
+                  onPress={() => router.push(game.id === 'act-it-out' ? '/act-it-out' : `/games/${game.id}`)}
                 />
               ))}
             </View>

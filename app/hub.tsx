@@ -14,6 +14,7 @@ const GAMES: { id: GameId; title: string; subtitle: string; icon: string; gradie
   { id: 'drink-or-dare', title: 'Drink or Dare', subtitle: '2 lives + bail-out', icon: '🥤', gradient: [COLORS.yellow, COLORS.orange] },
   { id: 'impostor', title: 'Impostor', subtitle: 'Roles + voting', icon: '🕵️', gradient: [COLORS.indigo, COLORS.berry] },
   { id: 'most-likely-to', title: 'Most Likely To', subtitle: 'Secret ballots', icon: '🏆', gradient: [COLORS.berry, COLORS.indigo] },
+  { id: 'act-it-out', title: 'Act It Out', subtitle: 'Pass the phone, act it out', icon: '🎭', gradient: [COLORS.coral, COLORS.coralDark] },
 ];
 
 export default function Hub() {
@@ -50,7 +51,7 @@ export default function Hub() {
                   onPress={() => {
                     setGame(item.id);
                     void broadcast({ type: 'game-selected', gameId: item.id });
-                    router.push(`/games/${item.id}`);
+                    router.push(item.id === 'act-it-out' ? '/act-it-out' : `/games/${item.id}`);
                   }}
                   activeOpacity={0.85}
                 >

@@ -19,7 +19,7 @@ export type Room = {
   status: 'waiting' | 'playing' | 'finished';
 };
 
-export type GameId = 'charades' | 'truth-or-dare' | 'drink-or-dare' | 'impostor' | 'most-likely-to';
+export type GameId = 'charades' | 'truth-or-dare' | 'drink-or-dare' | 'impostor' | 'most-likely-to' | 'act-it-out';
 
 export type RoomContext = {
   roomId: string;

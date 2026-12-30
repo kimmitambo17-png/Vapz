@@ -283,7 +283,7 @@ export function Charades() {
                     <View>
                       <Text style={styles.regionTitle}>{region === 'Kenya' ? 'Kenya @ 50' : 'Global'}</Text>
                       <Text style={styles.regionDescription}>
-                        {region === 'Kenya' ? 'Sheng, culture, food, sports and everyday life' : 'Movies, music, actions, throwbacks and more'}
+                        {region === 'Kenya' ? 'Animals, celebrities, food, Sheng, Nairobi and more' : 'Movies, music, actions, sports and more'}
                       </Text>
                       <Text style={styles.cardCount}>{regionCardCount(region)} cards</Text>
                     </View>
