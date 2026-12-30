@@ -565,6 +565,7 @@ export const globalcards: Card[] = Object.values(GLOBAL_DECKS).flatMap((deck) =>
     category: deck.label,
     deck: 'global',
     intensity: 'Chill' as Card['intensity'],
+    nsfw: deck.nsfw === true,
     custom: false,
   }));
 });

@@ -27,7 +27,9 @@ const regionCards: Record<Region, Card[]> = {
 const DEFAULT_TIMER_SECONDS = 60;
 const TIMER_SETTING = 'charades-round-timer-seconds';
 const SENSITIVITY_SETTING = 'charades-tilt-sensitivity';
+const NSFW_SETTING = 'charades-allow-nsfw';
 const TIMER_OPTIONS = [30, 45, 60, 90, 120] as const;
+const EMPTY_DECK_MESSAGE = 'Coming soon / empty deck';
 
 export function Charades() {
   const { charadesResults, addCharadesResult, setTimer, setStatus, settings, setSettings, setCharadesSelection, drawFromQueue } = useGameStore();
@@ -35,6 +37,7 @@ export function Charades() {
   const [selectedRegion, setSelectedRegion] = useState<Region | null>(null);
   const [timerSeconds, setTimerSeconds] = useState<number>(DEFAULT_TIMER_SECONDS);
   const [tiltSensitivity, setTiltSensitivity] = useState<Sensitivity>('Medium');
+  const [allowNsfw, setAllowNsfw] = useState<boolean>(false);
   const [customCards, setCustomCards] = useState<Card[]>([]);
   const [packCards, setPackCards] = useState<Card[]>([]);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
@@ -70,6 +73,7 @@ export function Charades() {
       getDecks(),
       AsyncStorage.getItem(TIMER_SETTING).then((v) => (v ? setTimerSeconds(Number(v)) : undefined)),
       AsyncStorage.getItem(SENSITIVITY_SETTING).then((v) => (v ? setTiltSensitivity(v as Sensitivity) : undefined)),
+      AsyncStorage.getItem(NSFW_SETTING).then((v) => setAllowNsfw(v === 'true')),
     ]).then(([includeCustomCards, playedHistoryCooldownDays, savedCustomCards, storedCards, installedDecks]) => {
       if (!active) return;
       setSettings({ includeCustomCards, playedHistoryCooldownDays });
@@ -93,8 +97,9 @@ export function Charades() {
     if (!selectedRegion) return [];
     const builtInCards = regionCards[selectedRegion];
     const installedCards = packCards.filter((card) => card.region === selectedRegion);
-    return [...builtInCards, ...installedCards, ...(settings.includeCustomCards ? customCards : [])];
-  }, [selectedRegion, settings.includeCustomCards, customCards, packCards]);
+    const cards = [...builtInCards, ...installedCards, ...(settings.includeCustomCards ? customCards : [])];
+    return allowNsfw ? cards : cards.filter((card) => card.nsfw !== true);
+  }, [selectedRegion, settings.includeCustomCards, customCards, packCards, allowNsfw]);
 
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -114,6 +119,7 @@ export function Charades() {
     timerRef.current = null;
     setRoundActive(false);
     setStatus('finished');
+    impactAsync('Medium');
   }, [setStatus]);
 
   const startRound = useCallback(async () => {
@@ -140,7 +146,11 @@ export function Charades() {
       const next = Math.max(0, useGameStore.getState().timerSeconds - 1);
       setTimer(next);
       setTimeLeft(next);
-      if (next === 0) endRound();
+      if (next <= 3 && next > 0) impactAsync('Light');
+      if (next === 0) {
+        impactAsync('Medium');
+        endRound();
+      }
     }, 1000);
     impactAsync('Light');
   }, [drawFromQueue, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound, timerSeconds]);
@@ -153,6 +163,7 @@ export function Charades() {
     setStatus('finished');
     addCharadesResult(wordRef.current, result);
     impactAsync('Medium');
+    if (result === 'got-it') impactAsync('Light');
     if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
     nextRoundRef.current = setTimeout(startRound, 800);
   }, [setStatus, startRound, addCharadesResult]);
@@ -238,6 +249,7 @@ export function Charades() {
   useEffect(() => () => {
     if (timerRef.current) clearInterval(timerRef.current);
     if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
+    void ScreenOrientation.unlockAsync().catch(() => undefined);
   }, []);
 
   const chooseRegion = (region: Region) => {
@@ -248,7 +260,10 @@ export function Charades() {
   const startWithCategory = (category: string | null) => {
     if (!selectedRegion || !preferencesLoaded) return;
     const cards = category ? cardsForRegion.filter((card) => card.category === category) : cardsForRegion;
-    if (cards.length === 0) return;
+    if (cards.length === 0) {
+      setLoadError(EMPTY_DECK_MESSAGE);
+      return;
+    }
     roundDeckRef.current = cards;
     roundScopeRef.current = `charades|${selectedRegion}|${category ?? 'All Categories'}`;
     setCharadesSelection(selectedRegion, category);
@@ -283,7 +298,7 @@ export function Charades() {
                     <View>
                       <Text style={styles.regionTitle}>{region === 'Kenya' ? 'Kenya @ 50' : 'Global'}</Text>
                       <Text style={styles.regionDescription}>
-                        {region === 'Kenya' ? 'Animals, celebrities, food, Sheng, Nairobi and more' : 'Movies, music, actions, sports and more'}
+                        {region === 'Kenya' ? 'Animals, celebrities, food, Sheng, Nairobi and more' : 'Movies, TV, music, sports, celebrities, superheroes, landmarks, jobs and more'}
                       </Text>
                       <Text style={styles.cardCount}>{regionCardCount(region)} cards</Text>
                     </View>
@@ -358,6 +373,11 @@ export function Charades() {
                     <Text style={styles.timerBtnText}>{s}</Text>
                   </TouchableOpacity>
                 ))}
+              </View>
+              <View style={styles.timerRow}>
+                <TouchableOpacity style={[styles.timerBtn, allowNsfw && styles.timerActive]} onPress={() => { setAllowNsfw((v) => { const next = !v; void AsyncStorage.setItem(NSFW_SETTING, String(next)); return next; }); }} activeOpacity={0.8}>
+                  <Text style={[styles.timerBtnText, allowNsfw && styles.timerBtnTextActive]}>{allowNsfw ? 'NSFW: On' : 'NSFW: Off'}</Text>
+                </TouchableOpacity>
               </View>
               <TouchableOpacity style={styles.startSetupRound} onPress={() => { setStep('playing'); startRound(); }} activeOpacity={0.85}>
                 <Text style={TYPOGRAPHY.button}>Start Round</Text>
@@ -517,6 +537,7 @@ const styles = StyleSheet.create({
   timerBtn: { backgroundColor: COLORS.surfaceElevated, borderRadius: BORDER_RADIUS.md, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, borderWidth: 1, borderColor: COLORS.border },
   timerActive: { backgroundColor: COLORS.indigo, borderColor: COLORS.indigo },
   timerBtnText: { color: COLORS.textSecondary, fontWeight: '700' },
+  timerBtnTextActive: { color: COLORS.textOnDark },
   startSetupRound: { backgroundColor: COLORS.coral, borderRadius: BORDER_RADIUS.pill, paddingVertical: SPACING.md, alignItems: 'center', ...SHADOW.medium, marginTop: SPACING.md },
   pauseBtn: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
   recalibrateBtn: { paddingVertical: SPACING.xs },

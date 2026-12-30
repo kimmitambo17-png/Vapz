@@ -35,6 +35,7 @@ export type Card = {
   hint?: string;
   intensity: 'Chill' | 'Wild' | 'Spicy';
   tier?: 'Chill' | 'Party' | 'Bold';
+  nsfw?: boolean;
   custom: boolean;
   createdBy?: string;
   createdAt?: number;
