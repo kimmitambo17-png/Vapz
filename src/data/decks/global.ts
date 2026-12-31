@@ -346,7 +346,7 @@ export const GLOBAL_DECKS: Record<GlobalCategoryKey, GlobalCategoryDeck> = {
 
   "actors-actresses": {
     key: "actors-actresses",
-    label: "Actors, Actresses & Producers",
+    label: "Actors/Actresses/Producers",
     targetCount: 35,
     subGenres: {
       actorsAndActresses: [

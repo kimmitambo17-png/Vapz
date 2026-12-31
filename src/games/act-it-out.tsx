@@ -66,7 +66,7 @@ export function ActItOut() {
           clearTimer();
           setPhase('handoff');
           setHandoffCount(HANDOFF_SECONDS);
-          return 0;
+          return 1; // Keep showing 1 until handoff phase starts
         }
         return prev - 1;
       });
@@ -168,6 +168,16 @@ export function ActItOut() {
     startGame();
   }, [startGame]);
 
+  const handleBack = useCallback(() => {
+    clearTimer();
+    setPhase('setup');
+    setHandoffCount(HANDOFF_SECONDS);
+    setTimeLeft(secondsPerSlide);
+    void ScreenOrientation.unlockAsync().catch(() => undefined);
+    orientationLockedRef.current = false;
+    router.back();
+  }, [clearTimer, router, secondsPerSlide]);
+
   const progress = Math.min(100, Math.round((currentIndex / slideCount) * 100));
   const timeLeftRatio = secondsPerSlide > 0 ? timeLeft / secondsPerSlide : 0;
 
@@ -244,7 +254,7 @@ export function ActItOut() {
             <TouchableOpacity
               accessibilityRole="button"
               style={styles.secondaryButton}
-              onPress={() => router.back()}
+              onPress={handleBack}
             >
               <Text style={TYPOGRAPHY.button}>Back</Text>
             </TouchableOpacity>
@@ -340,7 +350,7 @@ export function ActItOut() {
             <TouchableOpacity
               accessibilityRole="button"
               style={styles.secondaryButton}
-              onPress={() => router.back()}
+              onPress={handleBack}
             >
               <Text style={TYPOGRAPHY.button}>Back</Text>
             </TouchableOpacity>

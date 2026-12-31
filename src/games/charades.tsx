@@ -23,7 +23,6 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type Region = 'Kenya' | 'Global';
-type Sensitivity = 'Low' | 'Medium' | 'High';
 type GameDuration = '30s' | '60s' | '90s' | '120s';
 
 const regionCards: Record<Region, Card[]> = {
@@ -36,26 +35,6 @@ const TIMER_SETTING = 'charades-round-timer-seconds';
 const NSFW_SETTING = 'charades-allow-nsfw';
 const TIMER_OPTIONS = [30, 45, 60, 90, 120] as const;
 const EMPTY_DECK_MESSAGE = 'Coming soon / empty deck';
-const GLOBAL_CATEGORIES = [
-  'Movies',
-  'TV Series',
-  'Animations',
-  'Nickelodeon',
-  'Disney',
-  'Cartoon Network',
-  'Anime',
-  'Music',
-  'Sports',
-  'Celebrities',
-  'Actors & Actresses',
-  'Countries',
-  'Superheroes',
-  'Jobs',
-  'Historical Figures',
-  'Famous Landmarks',
-  'Objects',
-  'Dirty Talk',
-];
 
 export function Charades() {
   const {
@@ -75,7 +54,6 @@ export function Charades() {
   const [step, setStep] = useState<'region' | 'category' | 'duration' | 'playing' | 'setup'>('region');
   const [selectedRegion, setSelectedRegion] = useState<Region | null>(null);
   const [timerSeconds, setTimerSeconds] = useState<number>(DEFAULT_TIMER_SECONDS);
-  const [tiltSensitivity, setTiltSensitivity] = useState<Sensitivity>('Medium');
   const [chosenDuration, setChosenDuration] = useState<GameDuration>(DEFAULT_DURATION);
   const [allowNsfw, setAllowNsfw] = useState<boolean>(false);
   const [customCards, setCustomCards] = useState<Card[]>([]);
@@ -147,9 +125,6 @@ export function Charades() {
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const card of cardsForRegion) counts.set(card.category, (counts.get(card.category) ?? 0) + 1);
-    GLOBAL_CATEGORIES.forEach(c => {
-      if (!counts.has(c)) counts.set(c, 0);
-    });
     return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [cardsForRegion]);
 
@@ -197,14 +172,15 @@ export function Charades() {
     setStatus('playing');
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => {
-      roundDurationRef.current = Math.max(0, roundDurationRef.current - 1);
-      setTimer(roundDurationRef.current);
-      setTimeLeft(roundDurationRef.current);
-      if (roundDurationRef.current <= 3 && roundDurationRef.current > 0) impactAsync('Light');
-      if (roundDurationRef.current === 0) {
+      if (roundDurationRef.current <= 1) {
         impactAsync('Medium');
         endRound();
+        return;
       }
+      roundDurationRef.current -= 1;
+      setTimer(roundDurationRef.current);
+      setTimeLeft(roundDurationRef.current);
+      if (roundDurationRef.current <= 3) impactAsync('Light');
     }, 1000);
     impactAsync('Light');
   }, [chosenDuration, drawFromQueue, durationToSeconds, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound, setMountDebounce]);
@@ -328,9 +304,6 @@ export function Charades() {
                 ))}
                 {Object.keys(charadesResults).length === 0 ? <Text style={TYPOGRAPHY.bodySmall}>Play a round to see results.</Text> : null}
               </View>
-              <TouchableOpacity style={styles.nextRound} onPress={() => setStep('setup')} activeOpacity={0.85}>
-                <Text style={TYPOGRAPHY.button}>New Round</Text>
-              </TouchableOpacity>
             </View>
           </View>
         ) : null}
@@ -447,7 +420,7 @@ export function Charades() {
                   <Text style={styles.backText}>‹ Back to deck</Text>
                 </TouchableOpacity>
                 <Text style={TYPOGRAPHY.headingMedium}>Round Setup</Text>
-                <Text style={TYPOGRAPHY.bodyMedium}>Pick timer length and tilt feel before starting.</Text>
+                <Text style={TYPOGRAPHY.bodyMedium}>Pick timer length and NSFW toggle before starting.</Text>
               </View>
               <View style={styles.setupCard}>
                 <Text style={TYPOGRAPHY.label}>Round Timer</Text>
@@ -455,14 +428,6 @@ export function Charades() {
                   {TIMER_OPTIONS.map((sec) => (
                     <TouchableOpacity key={sec} style={[styles.timerBtn, timerSeconds === sec && styles.timerActive]} onPress={() => { setTimerSeconds(sec); void persistTimer(sec); }} activeOpacity={0.8}>
                       <Text style={styles.timerBtnText}>{sec}s</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                <Text style={TYPOGRAPHY.label}>Tilt Sensitivity</Text>
-                <View style={styles.timerRow}>
-                  {(['Low', 'Medium', 'High'] as const).map((s) => (
-                    <TouchableOpacity key={s} style={[styles.timerBtn, tiltSensitivity === s && styles.timerActive]} onPress={() => setTiltSensitivity(s)} activeOpacity={0.8}>
-                      <Text style={styles.timerBtnText}>{s}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
