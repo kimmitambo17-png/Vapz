@@ -62,6 +62,7 @@ export function Charades() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [timeLeft, setTimeLeft] = useState(0);
   const [roundActive, setRoundActive] = useState(false);
+  const [feedback, setFeedback] = useState<'correct' | 'wrong' | null>(null);
   const wordRef = useRef('');
   const hintRef = useRef('');
   const roundDeckRef = useRef<Card[]>([]);
@@ -71,6 +72,7 @@ export function Charades() {
   const initialIncludeCustomCards = useRef(settings.includeCustomCards);
   const roundDurationRef = useRef<number>(DEFAULT_TIMER_SECONDS);
   const mountDebounceRef = useRef<{ active: boolean; timer: ReturnType<typeof setTimeout> | null }>({ active: false, timer: null });
+  const exitingRef = useRef(false);
 
   const setMountDebounce = useCallback((active: boolean) => {
     if (mountDebounceRef.current.timer) clearTimeout(mountDebounceRef.current.timer);
@@ -186,17 +188,26 @@ export function Charades() {
   }, [chosenDuration, drawFromQueue, durationToSeconds, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound, setMountDebounce]);
 
   const addResult = useCallback((result: 'got-it' | 'passed') => {
-    if (!timerRef.current) return;
+    if (!timerRef.current || exitingRef.current) return;
     clearInterval(timerRef.current);
     timerRef.current = null;
     setRoundActive(false);
-    setStatus('finished');
     addCharadesResult(wordRef.current, result);
-    impactAsync('Medium');
-    if (result === 'got-it') impactAsync('Light');
+    if (result === 'got-it') {
+      impactAsync('Medium');
+      impactAsync('Light');
+      setFeedback('correct');
+    } else {
+      impactAsync('Medium');
+      impactAsync('Light');
+      setFeedback('wrong');
+    }
     if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
-    nextRoundRef.current = setTimeout(startRound, 800);
-  }, [setStatus, startRound, addCharadesResult]);
+    nextRoundRef.current = setTimeout(() => {
+      setFeedback(null);
+      startRound();
+    }, 1200);
+  }, [startRound, addCharadesResult]);
 
   const handleCorrect = useCallback(() => {
     if (!roundActive || mountDebounceRef.current.active) return;
@@ -207,13 +218,6 @@ export function Charades() {
     if (!roundActive || mountDebounceRef.current.active) return;
     addResult('passed');
   }, [addResult, roundActive]);
-
-  const handlePause = useCallback(() => {
-    if (!roundActive) return;
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-    setRoundActive(false);
-  }, [roundActive]);
 
   const chooseRegion = (region: Region) => {
     setSelectedRegion(region);
@@ -233,7 +237,6 @@ export function Charades() {
     setStep('duration');
   };
 
-  const score = Object.values(charadesResults).filter((result) => result === 'got-it').length;
   const regionCardCount = (region: Region) => regionCards[region].length +
     packCards.filter((card) => card.region === region).length +
     (settings.includeCustomCards ? customCards.length : 0);
@@ -269,29 +272,55 @@ export function Charades() {
   }, [step]);
 
   if (step === 'playing') {
+    const exitGame = () => {
+      exitingRef.current = true;
+      if (timerRef.current) clearInterval(timerRef.current);
+      timerRef.current = null;
+      if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
+      nextRoundRef.current = null;
+      setRoundActive(false);
+      setFeedback(null);
+      setStep('region');
+      void ScreenOrientation.unlockAsync().catch(() => undefined);
+      void StatusBar.setHidden(false);
+    };
+
     return (
       <LinearGradient colors={[COLORS.indigo, COLORS.berry]} style={styles.playingRoot}>
-        <View style={styles.tapZones}>
-          <TouchableOpacity style={styles.tapZoneLeft} onPress={handlePass} activeOpacity={0.4} />
-          <TouchableOpacity style={styles.tapZoneRight} onPress={handleCorrect} activeOpacity={0.4} />
-        </View>
-        <View style={styles.hud}>
-          <View style={styles.timer}>
-            <Text style={TYPOGRAPHY.headingLarge}>{timeLeft}</Text>
-            <Text style={TYPOGRAPHY.bodySmall}>seconds left</Text>
+        {feedback === null && (
+          <>
+            <View style={styles.tapZones}>
+              <TouchableOpacity style={styles.tapZoneLeft} onPress={handlePass} activeOpacity={0.4} />
+              <TouchableOpacity style={styles.tapZoneRight} onPress={handleCorrect} activeOpacity={0.4} />
+            </View>
+            <View style={styles.hud}>
+              <View style={styles.timer}>
+                <Text style={[TYPOGRAPHY.headingLarge, { color: '#fff' }]}>{timeLeft}</Text>
+                <Text style={[TYPOGRAPHY.bodySmall, { color: 'rgba(255,255,255,0.8)' }]}>seconds left</Text>
+              </View>
+              <TouchableOpacity onPress={exitGame} style={styles.exitBtn} hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }} activeOpacity={0.8}>
+                <Text style={styles.exitText}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.cardStack} pointerEvents="none">
+              <View style={styles.wordCard}>
+                <Text style={styles.wordText}>{wordRef.current}</Text>
+                {hintRef.current ? <Text style={styles.wordHint}>{hintRef.current}</Text> : null}
+              </View>
+            </View>
+          </>
+        )}
+        {feedback === 'correct' && (
+          <View style={styles.feedbackOverlayCorrect}>
+            <Text style={styles.feedbackText}>Correct</Text>
           </View>
-          <TouchableOpacity onPress={handlePause} style={styles.pauseBtn} hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }} activeOpacity={0.8}>
-            <Text style={TYPOGRAPHY.headingLarge}>×</Text>
-          </TouchableOpacity>
-        </View>
-        <View style={styles.cardStack} pointerEvents="none">
-          <Text style={[TYPOGRAPHY.bodyMedium, styles.score]}>Score: {score}</Text>
-          <View style={styles.wordCard}>
-            <Text style={[TYPOGRAPHY.headingLarge, styles.wordText]}>{wordRef.current}</Text>
-            {hintRef.current ? <Text style={[TYPOGRAPHY.bodySmall, styles.wordHint]}>{hintRef.current}</Text> : null}
+        )}
+        {feedback === 'wrong' && (
+          <View style={styles.feedbackOverlayWrong}>
+            <Text style={styles.feedbackText}>Wrong</Text>
           </View>
-        </View>
-        {!roundActive ? (
+        )}
+        {!roundActive && feedback === null && (
           <View style={styles.summaryContainer}>
             <View style={styles.summaryCard}>
               <Text style={TYPOGRAPHY.headingMedium}>Round Summary</Text>
@@ -306,7 +335,7 @@ export function Charades() {
               </View>
             </View>
           </View>
-        ) : null}
+        )}
       </LinearGradient>
     );
   }
@@ -518,10 +547,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     backgroundColor: 'rgba(255,255,255,0.06)',
     borderRadius: 0,
-    ...SHADOW.medium,
   },
-  wordText: { fontSize: 34, fontWeight: '900', color: COLORS.textPrimary, textAlign: 'center' },
-  wordHint: { color: COLORS.textSecondary, fontSize: 15, marginTop: SPACING.sm, textAlign: 'center' },
   setupCard: { backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, marginHorizontal: SPACING.lg, ...SHADOW.medium },
   setupMini: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: SPACING.lg, marginBottom: SPACING.sm },
   timerRow: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'center', marginBottom: SPACING.md },
@@ -534,6 +560,13 @@ const styles = StyleSheet.create({
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', zIndex: 1 },
   tapZoneLeft: { flex: 1 },
   tapZoneRight: { flex: 1 },
+  exitBtn: { zIndex: 10, elevation: 10, backgroundColor: 'rgba(0,0,0,0.3)', width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  exitText: { color: '#fff', fontSize: 28, fontWeight: 'bold' },
+  feedbackOverlayCorrect: { ...StyleSheet.absoluteFillObject, backgroundColor: '#22c55e', justifyContent: 'center', alignItems: 'center', zIndex: 20 },
+  feedbackOverlayWrong: { ...StyleSheet.absoluteFillObject, backgroundColor: '#ef4444', justifyContent: 'center', alignItems: 'center', zIndex: 20 },
+  feedbackText: { color: '#fff', fontSize: 64, fontWeight: '900' },
+  wordText: { fontSize: 48, fontWeight: '900', color: '#fff', textAlign: 'center' },
+  wordHint: { color: 'rgba(255,255,255,0.8)', fontSize: 16, marginTop: 12, textAlign: 'center' },
   nextRound: { alignSelf: 'center', backgroundColor: COLORS.indigo, borderRadius: BORDER_RADIUS.pill, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, marginTop: SPACING.md },
   summaryContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.lg },
   summaryCard: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, width: '85%', ...SHADOW.medium },

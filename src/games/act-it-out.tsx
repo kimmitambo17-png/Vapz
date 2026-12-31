@@ -16,13 +16,12 @@ import { ACT_IT_OUT_PROMPTS, filterActItOutPrompts } from '@/data/decks/act-it-o
 
 const SLIDE_COUNT_OPTIONS = [5, 10, 15] as const;
 const SECONDS_OPTIONS = [30, 45, 60] as const;
-const HANDOFF_SECONDS = 3;
 
 const SETTING_SLIDE_COUNT = 'act-it-out-slide-count';
 const SETTING_SECONDS_PER_SLIDE = 'act-it-out-seconds-per-slide';
 const SETTING_ALLOW_NSFW = 'act-it-out-allow-nsfw';
 
-type Phase = 'setup' | 'handoff' | 'active' | 'summary';
+type Phase = 'setup' | 'active' | 'summary';
 
 const readNumber = (value: string | null, fallback: number): number => {
   const parsed = Number(value);
@@ -37,11 +36,11 @@ export function ActItOut() {
   const [allowNsfw, setAllowNsfw] = useState<boolean>(false);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [timeLeft, setTimeLeft] = useState<number>(SECONDS_OPTIONS[0]);
-  const [skips, setSkips] = useState(0);
-  const [handoffCount, setHandoffCount] = useState(HANDOFF_SECONDS);
+  const [results, setResults] = useState<Record<string, 'got' | 'missed'>>({});
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const orientationLockedRef = useRef(false);
+  const exitingRef = useRef(false);
 
   const prompts = useMemo(
     () => filterActItOutPrompts(ACT_IT_OUT_PROMPTS, allowNsfw),
@@ -49,76 +48,60 @@ export function ActItOut() {
   );
   const hasPrompts = prompts.length > 0;
   const currentPrompt = prompts[currentIndex];
-  const finished = currentIndex >= slideCount;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
   }, []);
 
-  const startCountdown = useCallback(() => {
-    if (!hasPrompts || finished) return;
+  const advance = useCallback((result: 'got' | 'missed') => {
+    if (exitingRef.current) return;
     clearTimer();
-    setTimeLeft(secondsPerSlide);
-    timerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearTimer();
-          setPhase('handoff');
-          setHandoffCount(HANDOFF_SECONDS);
-          return 1; // Keep showing 1 until handoff phase starts
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  }, [clearTimer, finished, hasPrompts, secondsPerSlide]);
-
-  const beginSlide = useCallback((index: number) => {
-    setCurrentIndex(index);
-    setPhase('active');
-    setTimeLeft(secondsPerSlide);
-    impactAsync('Light');
-  }, [secondsPerSlide]);
-
-  const nextSlide = useCallback(() => {
-    clearTimer();
+    if (currentPrompt) {
+      setResults((prev) => ({ ...prev, [currentPrompt.label]: result }));
+    }
     if (currentIndex + 1 >= slideCount) {
       setPhase('summary');
       impactAsync('Medium');
       return;
     }
     setCurrentIndex(currentIndex + 1);
-    setPhase('handoff');
-    setHandoffCount(HANDOFF_SECONDS);
+    setTimeLeft(secondsPerSlide);
     impactAsync('Light');
-  }, [clearTimer, currentIndex, slideCount]);
+  }, [clearTimer, currentPrompt, currentIndex, secondsPerSlide, slideCount]);
 
-  const handleGuessed = useCallback(() => {
-    if (phase !== 'active') return;
-    nextSlide();
-  }, [nextSlide, phase]);
+  const handleTap = useCallback(() => {
+    if (phase !== 'active' || exitingRef.current) return;
+    advance('got');
+  }, [advance, phase]);
 
-  const handleSkip = useCallback(() => {
-    if (phase !== 'active') return;
-    setSkips((count) => count + 1);
-    nextSlide();
-  }, [nextSlide, phase]);
-
-  useEffect(() => {
-    if (phase !== 'handoff') return;
-    if (handoffCount <= 0) {
-      beginSlide(currentIndex);
-      return;
-    }
-    const id = setTimeout(() => setHandoffCount((count) => count - 1), 1000);
-    return () => clearTimeout(id);
-  }, [beginSlide, currentIndex, handoffCount, phase]);
+  const handleExit = useCallback(() => {
+    exitingRef.current = true;
+    clearTimer();
+    setPhase('setup');
+    setCurrentIndex(0);
+    setTimeLeft(secondsPerSlide);
+    orientationLockedRef.current = false;
+    void ScreenOrientation.unlockAsync().catch(() => undefined);
+    router.back();
+  }, [clearTimer, router, secondsPerSlide]);
 
   useEffect(() => {
     if (phase !== 'active') return;
-    startCountdown();
+    clearTimer();
+    setTimeLeft(secondsPerSlide);
+    timerRef.current = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearTimer();
+          advance('missed');
+          return secondsPerSlide;
+        }
+        return prev - 1;
+      });
+    }, 1000);
     return clearTimer;
-  }, [clearTimer, currentIndex, phase, secondsPerSlide, startCountdown]);
+  }, [advance, clearTimer, currentIndex, phase, secondsPerSlide]);
 
   useEffect(() => {
     (async () => {
@@ -157,29 +140,19 @@ export function ActItOut() {
 
   const startGame = useCallback(() => {
     if (!hasPrompts) return;
-    setSkips(0);
     setCurrentIndex(0);
-    setPhase('handoff');
-    setHandoffCount(HANDOFF_SECONDS);
+    setResults({});
+    setPhase('active');
+    setTimeLeft(secondsPerSlide);
     impactAsync('Light');
-  }, [hasPrompts]);
+  }, [hasPrompts, secondsPerSlide]);
 
   const playAgain = useCallback(() => {
     startGame();
   }, [startGame]);
 
-  const handleBack = useCallback(() => {
-    clearTimer();
-    setPhase('setup');
-    setHandoffCount(HANDOFF_SECONDS);
-    setTimeLeft(secondsPerSlide);
-    void ScreenOrientation.unlockAsync().catch(() => undefined);
-    orientationLockedRef.current = false;
-    router.back();
-  }, [clearTimer, router, secondsPerSlide]);
-
-  const progress = Math.min(100, Math.round((currentIndex / slideCount) * 100));
-  const timeLeftRatio = secondsPerSlide > 0 ? timeLeft / secondsPerSlide : 0;
+  const gotCount = Object.values(results).filter((r) => r === 'got').length;
+  const missedCount = Object.values(results).filter((r) => r === 'missed').length;
 
   return (
     <SafeAreaView style={baseStyles.screen}>
@@ -188,15 +161,12 @@ export function ActItOut() {
           <View style={styles.card}>
             <Text style={TYPOGRAPHY.headingMedium}>Act It Out</Text>
             <Text style={TYPOGRAPHY.bodyMedium}>
-              Pass the phone. One player acts out a prompt while the rest guess. The phone flips to the next person after each reveal.
+              Pass the phone. One player acts out a prompt while the rest guess. Tap the screen when guessed.
             </Text>
 
             {!hasPrompts && (
               <View style={styles.emptyState}>
                 <Text style={TYPOGRAPHY.bodyMedium}>No prompts loaded yet.</Text>
-                <Text style={TYPOGRAPHY.bodySmall}>
-                  Paste ACT_IT_OUT_PROMPTS into src/data/decks/act-it-out.ts to start playing.
-                </Text>
               </View>
             )}
 
@@ -254,76 +224,31 @@ export function ActItOut() {
             <TouchableOpacity
               accessibilityRole="button"
               style={styles.secondaryButton}
-              onPress={handleBack}
+              onPress={() => router.back()}
             >
               <Text style={TYPOGRAPHY.button}>Back</Text>
             </TouchableOpacity>
           </View>
         )}
 
-        {phase === 'handoff' && (
-          <View style={[styles.card, styles.handoffCard]}>
-            <Text style={TYPOGRAPHY.label}>
-              {currentIndex + 1} of {slideCount}
-            </Text>
-            <Text style={TYPOGRAPHY.headingMedium}>Pass the phone</Text>
-            <Text style={TYPOGRAPHY.bodyMedium}>
-              Don't peek. Tap reveal when the next player has the phone.
-            </Text>
-            {currentPrompt?.nsfw && <Text style={styles.nsfwBadge}>NSFW</Text>}
-            <Text style={styles.countdown}>{handoffCount}</Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              style={styles.primaryButton}
-              onPress={() => {
-                if (currentIndex + 1 >= slideCount) {
-                  setPhase('summary');
-                  impactAsync('Medium');
-                  return;
-                }
-                beginSlide(currentIndex + 1);
-              }}
-            >
-              <Text style={TYPOGRAPHY.button}>Tap to Reveal</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
         {phase === 'active' && currentPrompt && (
-          <View style={styles.card}>
-            <View style={styles.row}>
-              <Text style={TYPOGRAPHY.label}>
-                Slide {currentIndex + 1} of {slideCount}
-              </Text>
-              <Text style={TYPOGRAPHY.label}>{progress}% complete</Text>
-            </View>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${Math.max(0, Math.min(100, timeLeftRatio * 100))}%` }]} />
-            </View>
+          <TouchableOpacity
+            style={styles.activeContainer}
+            onPress={handleTap}
+            activeOpacity={1}
+          >
+            <TouchableOpacity
+              style={styles.exitBtn}
+              onPress={handleExit}
+              hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+            >
+              <Text style={styles.exitText}>×</Text>
+            </TouchableOpacity>
             <View style={styles.promptCard}>
-              <Text style={TYPOGRAPHY.headingLarge}>{currentPrompt.label}</Text>
-              {currentPrompt.nsfw && <Text style={styles.nsfwBadge}>NSFW</Text>}
+              <Text style={styles.promptText}>{currentPrompt.label}</Text>
             </View>
-            <View style={styles.timerRow}>
-              <Text style={styles.timerText}>{timeLeft}s</Text>
-            </View>
-            <View style={styles.actions}>
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.actionButton, styles.skipButton]}
-                onPress={handleSkip}
-              >
-                <Text style={TYPOGRAPHY.button}>Skip</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.actionButton, styles.guessedButton]}
-                onPress={handleGuessed}
-              >
-                <Text style={TYPOGRAPHY.button}>Guessed / Next</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+            <Text style={styles.timerText}>{timeLeft}s</Text>
+          </TouchableOpacity>
         )}
 
         {phase === 'summary' && (
@@ -334,12 +259,13 @@ export function ActItOut() {
               <Text style={TYPOGRAPHY.headingLarge}>{Math.min(slideCount, currentIndex + 1)}</Text>
             </View>
             <View style={styles.statRow}>
-              <Text style={TYPOGRAPHY.bodyMedium}>Skips used</Text>
-              <Text style={TYPOGRAPHY.headingLarge}>{skips}</Text>
+              <Text style={TYPOGRAPHY.bodyMedium}>Got it</Text>
+              <Text style={TYPOGRAPHY.headingLarge}>{gotCount}</Text>
             </View>
-            <Text style={TYPOGRAPHY.bodySmall}>
-              {currentPrompt ? 'The next prompt was skipped past.' : 'Nice work.'}
-            </Text>
+            <View style={styles.statRow}>
+              <Text style={TYPOGRAPHY.bodyMedium}>Missed / Timed out</Text>
+              <Text style={TYPOGRAPHY.headingLarge}>{missedCount}</Text>
+            </View>
             <TouchableOpacity
               accessibilityRole="button"
               style={styles.primaryButton}
@@ -350,7 +276,7 @@ export function ActItOut() {
             <TouchableOpacity
               accessibilityRole="button"
               style={styles.secondaryButton}
-              onPress={handleBack}
+              onPress={() => router.back()}
             >
               <Text style={TYPOGRAPHY.button}>Back</Text>
             </TouchableOpacity>
@@ -369,23 +295,45 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     ...SHADOW.medium,
   },
-  handoffCard: { alignItems: 'center' },
-  summaryCard: { alignItems: 'center' },
+  activeContainer: {
+    flex: 1,
+    backgroundColor: COLORS.indigo,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.lg,
+    position: 'relative',
+  },
+  exitBtn: {
+    position: 'absolute',
+    top: SPACING.lg,
+    right: SPACING.lg,
+    zIndex: 20,
+    elevation: 20,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exitText: { color: '#fff', fontSize: 28, fontWeight: 'bold' },
+  promptCard: {
+    minHeight: 200,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.lg,
+    borderRadius: BORDER_RADIUS.lg,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    width: '100%',
+  },
+  promptText: { fontSize: 36, fontWeight: '900', color: '#fff', textAlign: 'center' },
+  timerText: { fontSize: 48, fontWeight: '900', color: '#fff', marginTop: SPACING.lg },
   emptyState: {
     marginTop: SPACING.md,
     padding: SPACING.md,
     backgroundColor: COLORS.surfaceElevated,
     borderRadius: BORDER_RADIUS.md,
   },
-  nsfwBadge: {
-    marginTop: SPACING.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    backgroundColor: COLORS.red,
-    borderRadius: BORDER_RADIUS.pill,
-    ...TYPOGRAPHY.badge,
-  },
-  countdown: { fontSize: 56, fontWeight: '800', color: COLORS.textPrimary, marginVertical: SPACING.lg },
   field: { marginTop: SPACING.md, gap: SPACING.sm },
   optionsRow: { flexDirection: 'row', gap: SPACING.sm, flexWrap: 'wrap' },
   option: {
@@ -417,34 +365,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   disabledButton: { opacity: 0.45 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: SPACING.md },
-  progressTrack: {
-    height: 8,
-    borderRadius: BORDER_RADIUS.pill,
-    backgroundColor: COLORS.surfaceElevated,
-    overflow: 'hidden',
-    marginBottom: SPACING.lg,
-  },
-  progressFill: { height: '100%', backgroundColor: COLORS.coral },
-  promptCard: {
-    minHeight: 200,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: SPACING.lg,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: COLORS.background,
-  },
-  timerRow: { alignItems: 'center', marginVertical: SPACING.md },
-  timerText: { fontSize: 28, fontWeight: '700', color: COLORS.textPrimary },
-  actions: { flexDirection: 'row', gap: SPACING.md },
-  actionButton: {
-    flex: 1,
-    paddingVertical: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    alignItems: 'center',
-    ...SHADOW.medium,
-  },
-  skipButton: { backgroundColor: COLORS.surfaceElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: COLORS.border },
-  guessedButton: { backgroundColor: COLORS.tealDark },
   statRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginBottom: SPACING.md },
+  summaryCard: { alignItems: 'center' },
 });
