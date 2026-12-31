@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  StatusBar,
   ScrollView,
   StyleSheet,
   Text,
@@ -91,6 +92,19 @@ export function Charades() {
   const nextRoundRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialIncludeCustomCards = useRef(settings.includeCustomCards);
   const roundDurationRef = useRef<number>(DEFAULT_TIMER_SECONDS);
+  const mountDebounceRef = useRef<{ active: boolean; timer: ReturnType<typeof setTimeout> | null }>({ active: false, timer: null });
+
+  const setMountDebounce = useCallback((active: boolean) => {
+    if (mountDebounceRef.current.timer) clearTimeout(mountDebounceRef.current.timer);
+    if (active) {
+      mountDebounceRef.current.active = true;
+      mountDebounceRef.current.timer = setTimeout(() => {
+        mountDebounceRef.current.active = false;
+      }, 250);
+    } else {
+      mountDebounceRef.current.active = false;
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -175,6 +189,7 @@ export function Charades() {
       return;
     }
     setRoundActive(true);
+    setMountDebounce(true);
     const durationSecs = durationToSeconds[chosenDuration];
     roundDurationRef.current = durationSecs;
     setTimeLeft(durationSecs);
@@ -192,7 +207,7 @@ export function Charades() {
       }
     }, 1000);
     impactAsync('Light');
-  }, [chosenDuration, setTimer, setStatus, endRound]);
+  }, [chosenDuration, drawFromQueue, durationToSeconds, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound, setMountDebounce]);
 
   const addResult = useCallback((result: 'got-it' | 'passed') => {
     if (!timerRef.current) return;
@@ -208,12 +223,12 @@ export function Charades() {
   }, [setStatus, startRound, addCharadesResult]);
 
   const handleCorrect = useCallback(() => {
-    if (!roundActive) return;
+    if (!roundActive || mountDebounceRef.current.active) return;
     addResult('got-it');
   }, [addResult, roundActive]);
 
   const handlePass = useCallback(() => {
-    if (!roundActive) return;
+    if (!roundActive || mountDebounceRef.current.active) return;
     addResult('passed');
   }, [addResult, roundActive]);
 
@@ -247,22 +262,29 @@ export function Charades() {
     packCards.filter((card) => card.region === region).length +
     (settings.includeCustomCards ? customCards.length : 0);
 
+  // Immersive landscape: hide status bar + lock orientation when the round is active.
   useEffect(() => {
     let locked = false;
+    const hideStatusBar = () => {
+      void StatusBar.setHidden(true);
+    };
     (async () => {
       if (step !== 'playing') return;
       try {
+        hideStatusBar();
         await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
         locked = true;
       } catch {
+        hideStatusBar();
         try { await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.DEFAULT); } catch { /* ignore */ }
         locked = true;
       }
     })();
     return () => {
       if (locked) {
-        void ScreenOrientation.unlockAsync().catch(() => undefined);
+        void ScreenOrientation.unlockAsync().then(() => undefined).catch(() => undefined);
       }
+      void StatusBar.setHidden(false);
       if (timerRef.current) clearInterval(timerRef.current);
       timerRef.current = null;
       if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
@@ -270,187 +292,32 @@ export function Charades() {
     };
   }, [step]);
 
-  return (
-    <SafeAreaView style={baseStyles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
-        {step === 'region' ? (
-          <View>
-            <View style={styles.header}>
-              <Text style={TYPOGRAPHY.headingMedium}>Choose a Charades deck</Text>
-              <Text style={TYPOGRAPHY.bodyMedium}>Pick a region to see its categories</Text>
-            </View>
-            {loadError ? <Text style={styles.error}>{loadError}</Text> : null}
-            {!preferencesLoaded ? (
-              <ActivityIndicator color={COLORS.coral} style={styles.loader} />
-            ) : (
-              <View style={styles.regionOptions}>
-                {(['Kenya', 'Global'] as const).map((region) => (
-                  <TouchableOpacity key={region} style={styles.regionCard} onPress={() => chooseRegion(region)} activeOpacity={0.82}>
-                    <View style={styles.regionArtWrap}>
-                      <CategoryArt category={region === 'Kenya' ? 'Kenya @ 50' : 'Global'} size={44} />
-                    </View>
-                    <View>
-                      <Text style={styles.regionTitle}>{region === 'Kenya' ? 'Kenya @ 50' : 'Global'}</Text>
-                      <Text style={styles.regionDescription}>
-                        {region === 'Kenya' ? 'Animals, celebrities, food, Sheng, Nairobi and more' : 'Movies, TV, music, sports, celebrities, superheroes, landmarks, jobs and more'}
-                      </Text>
-                      <Text style={styles.cardCount}>{regionCardCount(region)} cards</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
+  if (step === 'playing') {
+    return (
+      <LinearGradient colors={[COLORS.indigo, COLORS.berry]} style={styles.playingRoot}>
+        <View style={styles.tapZones}>
+          <TouchableOpacity style={styles.tapZoneLeft} onPress={handlePass} activeOpacity={0.4} />
+          <TouchableOpacity style={styles.tapZoneRight} onPress={handleCorrect} activeOpacity={0.4} />
+        </View>
+        <View style={styles.hud}>
+          <View style={styles.timer}>
+            <Text style={TYPOGRAPHY.headingLarge}>{timeLeft}</Text>
+            <Text style={TYPOGRAPHY.bodySmall}>seconds left</Text>
           </View>
-        ) : null}
-
-        {step === 'category' && selectedRegion ? (
-          <View>
-            <View style={styles.header}>
-              <TouchableOpacity onPress={() => setStep('region')} style={styles.backButton}>
-                <Text style={styles.backText}>‹ Deck regions</Text>
-              </TouchableOpacity>
-              <Text style={TYPOGRAPHY.headingMedium}>{selectedRegion === 'Kenya' ? 'Kenya @ 50' : 'Global'} categories</Text>
-              <Text style={TYPOGRAPHY.bodyMedium}>Choose one category or shuffle the full deck</Text>
-            </View>
-            {loadError ? <Text style={styles.error}>{loadError}</Text> : null}
-            {!preferencesLoaded ? (
-              <ActivityIndicator color={COLORS.coral} style={styles.loader} />
-            ) : (
-              <View style={styles.categoryList}>
-                <TouchableOpacity style={[styles.categoryCardColumn, styles.shuffleCard]} onPress={() => startWithCategory(null)} activeOpacity={0.82}>
-                  <View style={styles.categoryArtWrap}>
-                    <CategoryArt category="All Categories" size={64} />
-                  </View>
-                  <View style={styles.categoryTextCol}>
-                    <Text style={styles.categoryTitle}>All Categories / Shuffle</Text>
-                    <Text style={styles.categoryHint}>{cardsForRegion.length} cards · Mix every category</Text>
-                  </View>
-                </TouchableOpacity>
-                {categories.map(([category, count]) => (
-                  <TouchableOpacity key={category} style={styles.categoryCardColumn} onPress={() => startWithCategory(category)} activeOpacity={0.82}>
-                    <View style={styles.categoryArtWrap}>
-                      <CategoryArt category={category} size={64} />
-                    </View>
-                    <View style={styles.categoryTextCol}>
-                      <Text style={styles.categoryTitle}>{category}</Text>
-                      <Text style={styles.categoryHint}>{count} cards</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
+          <TouchableOpacity onPress={handlePause} style={styles.pauseBtn} hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }} activeOpacity={0.8}>
+            <Text style={TYPOGRAPHY.headingLarge}>×</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.cardStack} pointerEvents="none">
+          <Text style={[TYPOGRAPHY.bodyMedium, styles.score]}>Score: {score}</Text>
+          <View style={styles.wordCard}>
+            <Text style={[TYPOGRAPHY.headingLarge, styles.wordText]}>{wordRef.current}</Text>
+            {hintRef.current ? <Text style={[TYPOGRAPHY.bodySmall, styles.wordHint]}>{hintRef.current}</Text> : null}
           </View>
-        ) : null}
-
-        {step === 'duration' && selectedRegion ? (
-          <View>
-            <View style={styles.header}>
-              <TouchableOpacity onPress={() => setStep('category')} style={styles.backButton}>
-                <Text style={styles.backText}>‹ Back to categories</Text>
-              </TouchableOpacity>
-              <Text style={TYPOGRAPHY.headingMedium}>Round Duration</Text>
-              <Text style={TYPOGRAPHY.bodyMedium}>Select total timer length for the round.</Text>
-            </View>
-            <View style={styles.setupCard}>
-              <Text style={TYPOGRAPHY.label}>Duration</Text>
-              <View style={styles.timerRow}>
-                {durationOptions.map((dur) => (
-                  <TouchableOpacity
-                    key={dur}
-                    style={[styles.timerBtn, chosenDuration === dur && styles.timerActive]}
-                    onPress={() => setChosenDuration(dur)}
-                  >
-                    <Text style={[styles.timerBtnText, chosenDuration === dur && styles.timerBtnTextActive]}>{dur}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <TouchableOpacity style={styles.startSetupRound} onPress={() => setStep('setup')} activeOpacity={0.85}>
-                <Text style={TYPOGRAPHY.button}>Continue to Setup</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
-        {step === 'setup' && selectedRegion ? (
-          <View>
-            <View style={styles.header}>
-              <TouchableOpacity onPress={() => setStep('category')} style={styles.backButton}>
-                <Text style={styles.backText}>‹ Back to deck</Text>
-              </TouchableOpacity>
-              <Text style={TYPOGRAPHY.headingMedium}>Round Setup</Text>
-              <Text style={TYPOGRAPHY.bodyMedium}>Pick timer length and tilt feel before starting.</Text>
-            </View>
-            <View style={styles.setupCard}>
-              <Text style={TYPOGRAPHY.label}>Round Timer</Text>
-              <View style={styles.timerRow}>
-                {TIMER_OPTIONS.map((sec) => (
-                  <TouchableOpacity key={sec} style={[styles.timerBtn, timerSeconds === sec && styles.timerActive]} onPress={() => { setTimerSeconds(sec); void persistTimer(sec); }} activeOpacity={0.8}>
-                    <Text style={styles.timerBtnText}>{sec}s</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <Text style={TYPOGRAPHY.label}>Tilt Sensitivity</Text>
-              <View style={styles.timerRow}>
-                {(['Low', 'Medium', 'High'] as const).map((s) => (
-                  <TouchableOpacity key={s} style={[styles.timerBtn, tiltSensitivity === s && styles.timerActive]} onPress={() => setTiltSensitivity(s)} activeOpacity={0.8}>
-                    <Text style={styles.timerBtnText}>{s}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <View style={styles.timerRow}>
-                <TouchableOpacity style={[styles.timerBtn, allowNsfw && styles.timerActive]} onPress={() => { setAllowNsfw((v) => { const next = !v; void AsyncStorage.setItem(NSFW_SETTING, String(next)); return next; }); }} activeOpacity={0.8}>
-                  <Text style={[styles.timerBtnText, allowNsfw && styles.timerBtnTextActive]}>{allowNsfw ? 'NSFW: On' : 'NSFW: Off'}</Text>
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity style={styles.startSetupRound} onPress={() => { setStep('playing'); startRound(); }} activeOpacity={0.85}>
-                <Text style={TYPOGRAPHY.button}>Start Round</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
-        {step === 'playing' && selectedRegion ? (
-          <View>
-            <View style={styles.header}>
-              <TouchableOpacity onPress={handlePause} style={styles.pauseBtn} activeOpacity={0.8}>
-                <Text style={TYPOGRAPHY.headingMedium}>X</Text>
-              </TouchableOpacity>
-              <Text style={TYPOGRAPHY.headingMedium}>
-                Charades — {selectedRegion === 'Kenya' ? 'Kenya @ 50' : 'Global'}
-              </Text>
-            </View>
-            <View style={styles.setupMini}>
-              <Text style={TYPOGRAPHY.bodySmall}>{timerSeconds}s round · {tiltSensitivity} tilt</Text>
-            </View>
-            <Text style={[TYPOGRAPHY.bodyMedium, styles.score]}>Score: {score}</Text>
-            <View style={styles.timer}>
-              <Text style={TYPOGRAPHY.headingLarge}>{timeLeft}</Text>
-              <Text style={TYPOGRAPHY.bodySmall}>seconds left</Text>
-            </View>
-            <LinearGradient colors={[COLORS.indigo, COLORS.berry]} style={styles.wordCard}>
-              <Text style={styles.wordText}>{wordRef.current}</Text>
-              {hintRef.current ? <Text style={styles.wordHint}>{hintRef.current}</Text> : null}
-            </LinearGradient>
-            <View style={styles.controls}>
-              <TouchableOpacity style={[styles.zone, styles.zoneLeft]} onPress={handlePass} activeOpacity={0.7}>
-                <Text style={TYPOGRAPHY.headingMedium}>← Pass</Text>
-                <Text style={TYPOGRAPHY.bodySmall}>Tap left</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.zone, styles.zoneRight]} onPress={handleCorrect} activeOpacity={0.7}>
-                <Text style={TYPOGRAPHY.headingMedium}>→ Correct</Text>
-                <Text style={TYPOGRAPHY.bodySmall}>Tap right</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.pauseZone} onPress={handlePause} activeOpacity={0.7}>
-                <Text style={TYPOGRAPHY.headingMedium}>|| Pause</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={TYPOGRAPHY.bodySmall}>Hold device with two fingers · tap Right = Correct · tap Left = Pass</Text>
-            {!roundActive ? (
-              <TouchableOpacity style={styles.nextRound} onPress={() => setStep('setup')} activeOpacity={0.8}>
-                <Text style={TYPOGRAPHY.button}>New Round</Text>
-              </TouchableOpacity>
-            ) : null}
-            <View style={styles.summary}>
+        </View>
+        {!roundActive ? (
+          <View style={styles.summaryContainer}>
+            <View style={styles.summaryCard}>
               <Text style={TYPOGRAPHY.headingMedium}>Round Summary</Text>
               <View style={styles.results}>
                 {Object.entries(charadesResults).map(([word, result]) => (
@@ -461,15 +328,163 @@ export function Charades() {
                 ))}
                 {Object.keys(charadesResults).length === 0 ? <Text style={TYPOGRAPHY.bodySmall}>Play a round to see results.</Text> : null}
               </View>
+              <TouchableOpacity style={styles.nextRound} onPress={() => setStep('setup')} activeOpacity={0.85}>
+                <Text style={TYPOGRAPHY.button}>New Round</Text>
+              </TouchableOpacity>
             </View>
           </View>
         ) : null}
-      </ScrollView>
-    </SafeAreaView>
+      </LinearGradient>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <SafeAreaView style={baseStyles.screen}>
+        <ScrollView contentContainerStyle={styles.content}>
+          {step === 'region' ? (
+            <View>
+              <View style={styles.header}>
+                <Text style={TYPOGRAPHY.headingMedium}>Choose a Charades deck</Text>
+                <Text style={TYPOGRAPHY.bodyMedium}>Pick a region to see its categories</Text>
+              </View>
+              {loadError ? <Text style={styles.error}>{loadError}</Text> : null}
+              {!preferencesLoaded ? (
+                <ActivityIndicator color={COLORS.coral} style={styles.loader} />
+              ) : (
+                <View style={styles.regionOptions}>
+                  {(['Kenya', 'Global'] as const).map((region) => (
+                    <TouchableOpacity key={region} style={styles.regionCard} onPress={() => chooseRegion(region)} activeOpacity={0.82}>
+                      <View style={styles.regionArtWrap}>
+                        <CategoryArt category={region === 'Kenya' ? 'Kenya @ 50' : 'Global'} size={44} />
+                      </View>
+                      <View style={styles.regionBody}>
+                        <Text style={styles.regionTitle}>{region === 'Kenya' ? 'Kenya @ 50' : 'Global'}</Text>
+                        <Text style={styles.regionDescription} numberOfLines={2} ellipsizeMode="tail">
+                          {region === 'Kenya' ? 'Animals, celebrities, food, Sheng, Nairobi and more' : 'Movies, TV, music, sports, celebrities, superheroes, landmarks, jobs and more'}
+                        </Text>
+                        <Text style={styles.cardCount}>{regionCardCount(region)} cards</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : null}
+
+          {step === 'category' && selectedRegion ? (
+            <View>
+              <View style={styles.header}>
+                <TouchableOpacity onPress={() => setStep('region')} style={styles.backButton}>
+                  <Text style={styles.backText}>‹ Deck regions</Text>
+                </TouchableOpacity>
+                <Text style={TYPOGRAPHY.headingMedium}>{selectedRegion === 'Kenya' ? 'Kenya @ 50' : 'Global'} categories</Text>
+                <Text style={TYPOGRAPHY.bodyMedium}>Choose one category or shuffle the full deck</Text>
+              </View>
+              {loadError ? <Text style={styles.error}>{loadError}</Text> : null}
+              {!preferencesLoaded ? (
+                <ActivityIndicator color={COLORS.coral} style={styles.loader} />
+              ) : (
+                <View style={styles.categoryList}>
+                  <TouchableOpacity style={[styles.categoryCardColumn, styles.shuffleCard]} onPress={() => startWithCategory(null)} activeOpacity={0.82}>
+                    <View style={styles.categoryArtWrap}>
+                      <CategoryArt category="All Categories" size={64} />
+                    </View>
+                    <View style={styles.categoryTextCol}>
+                      <Text style={styles.categoryTitle}>All Categories / Shuffle</Text>
+                      <Text style={styles.categoryHint} numberOfLines={1} ellipsizeMode="tail">{cardsForRegion.length} cards · Mix every category</Text>
+                    </View>
+                  </TouchableOpacity>
+                  {categories.map(([category, count]) => (
+                    <TouchableOpacity key={category} style={styles.categoryCardColumn} onPress={() => startWithCategory(category)} activeOpacity={0.82}>
+                      <View style={styles.categoryArtWrap}>
+                        <CategoryArt category={category} size={64} />
+                      </View>
+                      <View style={styles.categoryTextCol}>
+                        <Text style={styles.categoryTitle}>{category}</Text>
+                        <Text style={styles.categoryHint} numberOfLines={1} ellipsizeMode="tail">{count} cards</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : null}
+
+          {step === 'duration' && selectedRegion ? (
+            <View>
+              <View style={styles.header}>
+                <TouchableOpacity onPress={() => setStep('category')} style={styles.backButton}>
+                  <Text style={styles.backText}>‹ Back to categories</Text>
+                </TouchableOpacity>
+                <Text style={TYPOGRAPHY.headingMedium}>Round Duration</Text>
+                <Text style={TYPOGRAPHY.bodyMedium}>Select total timer length for the round.</Text>
+              </View>
+              <View style={styles.setupCard}>
+                <Text style={TYPOGRAPHY.label}>Duration</Text>
+                <View style={styles.timerRow}>
+                  {durationOptions.map((dur) => (
+                    <TouchableOpacity
+                      key={dur}
+                      style={[styles.timerBtn, chosenDuration === dur && styles.timerActive]}
+                      onPress={() => setChosenDuration(dur)}
+                    >
+                      <Text style={[styles.timerBtnText, chosenDuration === dur && styles.timerBtnTextActive]}>{dur}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TouchableOpacity style={styles.startSetupRound} onPress={() => setStep('setup')} activeOpacity={0.85}>
+                  <Text style={TYPOGRAPHY.button}>Continue to Setup</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+
+          {step === 'setup' && selectedRegion ? (
+            <View>
+              <View style={styles.header}>
+                <TouchableOpacity onPress={() => setStep('category')} style={styles.backButton}>
+                  <Text style={styles.backText}>‹ Back to deck</Text>
+                </TouchableOpacity>
+                <Text style={TYPOGRAPHY.headingMedium}>Round Setup</Text>
+                <Text style={TYPOGRAPHY.bodyMedium}>Pick timer length and tilt feel before starting.</Text>
+              </View>
+              <View style={styles.setupCard}>
+                <Text style={TYPOGRAPHY.label}>Round Timer</Text>
+                <View style={styles.timerRow}>
+                  {TIMER_OPTIONS.map((sec) => (
+                    <TouchableOpacity key={sec} style={[styles.timerBtn, timerSeconds === sec && styles.timerActive]} onPress={() => { setTimerSeconds(sec); void persistTimer(sec); }} activeOpacity={0.8}>
+                      <Text style={styles.timerBtnText}>{sec}s</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={TYPOGRAPHY.label}>Tilt Sensitivity</Text>
+                <View style={styles.timerRow}>
+                  {(['Low', 'Medium', 'High'] as const).map((s) => (
+                    <TouchableOpacity key={s} style={[styles.timerBtn, tiltSensitivity === s && styles.timerActive]} onPress={() => setTiltSensitivity(s)} activeOpacity={0.8}>
+                      <Text style={styles.timerBtnText}>{s}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <View style={styles.timerRow}>
+                  <TouchableOpacity style={[styles.timerBtn, allowNsfw && styles.timerActive]} onPress={() => { setAllowNsfw((v) => { const next = !v; void AsyncStorage.setItem(NSFW_SETTING, String(next)); return next; }); }} activeOpacity={0.8}>
+                    <Text style={[styles.timerBtnText, allowNsfw && styles.timerBtnTextActive]}>{allowNsfw ? 'NSFW: On' : 'NSFW: Off'}</Text>
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity style={styles.startSetupRound} onPress={() => { setStep('playing'); startRound(); }} activeOpacity={0.85}>
+                  <Text style={TYPOGRAPHY.button}>Start Round</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+        </ScrollView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { ...StyleSheet.absoluteFillObject, backgroundColor: COLORS.surface },
   fill: { ...StyleSheet.absoluteFillObject },
   content: { paddingBottom: SPACING.xl },
   header: { padding: SPACING.lg, alignItems: 'center', gap: SPACING.xs },
@@ -492,6 +507,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...SHADOW.light,
   },
+  regionBody: { flex: 1 },
   regionTitle: { color: COLORS.textPrimary, fontSize: 18, fontWeight: '800' },
   regionDescription: { color: COLORS.textSecondary, marginTop: SPACING.xs },
   cardCount: { color: COLORS.indigo, fontSize: 13, fontWeight: '700' },
@@ -523,19 +539,24 @@ const styles = StyleSheet.create({
   backText: { color: COLORS.indigo, fontWeight: '700' },
   score: { textAlign: 'center' },
   timer: { alignItems: 'center', marginVertical: SPACING.md },
+  hud: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACING.md, marginBottom: SPACING.sm },
+  pauseBtn: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
+  playingRoot: { flex: 1, paddingHorizontal: SPACING.md, justifyContent: 'center' },
+  cardStack: { alignItems: 'center', justifyContent: 'center', flex: 1 },
   wordCard: {
-    width: '88%',
-    minHeight: 190,
-    alignSelf: 'center',
-    borderRadius: BORDER_RADIUS.lg,
+    width: '100%',
+    minHeight: 220,
+    maxHeight: 400,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: SPACING.lg,
-    padding: SPACING.lg,
+    marginVertical: 0,
+    paddingHorizontal: SPACING.md,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderRadius: 0,
     ...SHADOW.medium,
   },
-  wordText: { fontSize: 30, fontWeight: '900', color: COLORS.textOnDark, textAlign: 'center' },
-  wordHint: { color: COLORS.textOnDark, fontSize: 14, marginTop: SPACING.sm, opacity: 0.9, textAlign: 'center' },
+  wordText: { fontSize: 34, fontWeight: '900', color: COLORS.textPrimary, textAlign: 'center' },
+  wordHint: { color: COLORS.textSecondary, fontSize: 15, marginTop: SPACING.sm, textAlign: 'center' },
   setupCard: { backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, marginHorizontal: SPACING.lg, ...SHADOW.medium },
   setupMini: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: SPACING.lg, marginBottom: SPACING.sm },
   timerRow: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'center', marginBottom: SPACING.md },
@@ -544,13 +565,13 @@ const styles = StyleSheet.create({
   timerBtnText: { color: COLORS.textSecondary, fontWeight: '700' },
   timerBtnTextActive: { color: COLORS.textOnDark },
   startSetupRound: { backgroundColor: COLORS.coral, borderRadius: BORDER_RADIUS.pill, paddingVertical: SPACING.md, alignItems: 'center', ...SHADOW.medium, marginTop: SPACING.md },
-  pauseBtn: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
   controls: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'center', marginTop: SPACING.md },
-  zone: { flex: 1, padding: SPACING.md, borderRadius: BORDER_RADIUS.md, alignItems: 'center', ...SHADOW.medium },
-  zoneLeft: { backgroundColor: COLORS.orange },
-  zoneRight: { backgroundColor: COLORS.green },
-  pauseZone: { padding: SPACING.md, borderRadius: BORDER_RADIUS.md, alignItems: 'center', backgroundColor: COLORS.surfaceElevated, ...SHADOW.medium },
+  tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', zIndex: 1 },
+  tapZoneLeft: { flex: 1 },
+  tapZoneRight: { flex: 1 },
   nextRound: { alignSelf: 'center', backgroundColor: COLORS.indigo, borderRadius: BORDER_RADIUS.pill, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, marginTop: SPACING.md },
+  summaryContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.lg },
+  summaryCard: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, width: '85%', ...SHADOW.medium },
   summary: { padding: SPACING.lg },
   results: { marginTop: SPACING.md },
   resultRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.md, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, marginBottom: SPACING.sm, ...SHADOW.light },

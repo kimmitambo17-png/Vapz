@@ -35,54 +35,101 @@ export const GLOBAL_DECKS: Record<GlobalCategoryKey, GlobalCategoryDeck> = {
     key: "movies",
     label: "Movies",
     targetCount: 40,
-    items: [], // Populated from earlier session curation (40)
+    items: [
+      "The Lion King", "Titanic", "Jurassic Park", "The Matrix", "Inception",
+      "Avatar", "Shrek", "Finding Nemo", "Frozen", "Moana",
+      "Gladiator", "The Godfather", "Pulp Fiction", "Star Wars", "Harry Potter",
+      "Spider-Man", "Batman", "Iron Man", "The Avengers", "Black Panther",
+      "The Notebook", "La La Land", "Interstellar", "Parasite", "Get Out",
+      "Mad Max", "Top Gun", "The Dark Knight", "Toy Story", "Monsters Inc",
+      "Up", "Inside Out", "Coco", "Ratatouille", "Zootopia",
+      "The Incredibles", "WALL-E", "Frozen II", "Encanto", "Soul",
+    ],
   },
 
   "tv-series": {
     key: "tv-series",
     label: "TV Series",
     targetCount: 30,
-    items: [], // Populated from earlier session curation (30)
+    items: [
+      "Friends", "The Office", "Game of Thrones", "Stranger Things", "Breaking Bad",
+      "The Crown", "Squid Game", "Wednesday", "The Last of Us", "Succession",
+      "Euphoria", "The Mandalorian", "Loki", "Yellowstone", "House of the Dragon",
+      "The Bear", "Only Murders in the Building", "Ted Lasso", "Ozark", "Better Call Saul",
+      "The Walking Dead", "Vikings", "Narcos", "The Witcher", "Dark",
+      "Money Heist", "Chernobyl", "Fargo", "True Detective", "Sherlock",
+    ],
   },
 
   animations: {
     key: "animations",
     label: "Animations",
     targetCount: 30,
-    items: [], // Populated from earlier session curation (30)
+    items: [
+      "Toy Story", "Shrek", "Finding Nemo", "Frozen", "Moana",
+      "The Incredibles", "Ratatouille", "WALL-E", "Up", "Inside Out",
+      "Coco", "Zootopia", "Encanto", "Soul", "Monsters Inc",
+      "How to Train Your Dragon", "Kung Fu Panda", "Madagascar", "Ice Age", "Rio",
+      "The Croods", "Trolls", "Sing", "Despicable Me", "Minions",
+      "Spider-Man: Into the Spider-Verse", "Klaus", "Wolfwalkers", "Puss in Boots", "Turning Red",
+    ],
   },
 
   nickelodeon: {
     key: "nickelodeon",
     label: "Nickelodeon",
     targetCount: 30,
-    items: [], // Populated from earlier session curation (30)
+    items: [
+      "SpongeBob SquarePants", "Rugrats", "Hey Arnold!", "The Fairly OddParents", "Jimmy Neutron",
+      "Avatar: The Last Airbender", "Danny Phantom", "The Adventures of Jimmy Neutron", "CatDog", "Rocko's Modern Life",
+      "Doug", "Ren & Stimpy", "Aaahh!!! Real Monsters", "The Wild Thornberrys", "Rocket Power",
+      "As Told by Ginger", "Invader Zim", "The Penguins of Madagascar", "iCarly", "Drake & Josh",
+      "Zoey 101", "Victorious", "Henry Danger", "The Thundermans", "All That",
+      "Kenan & Kel", "Clarissa Explains It All", "Are You Afraid of the Dark?", "Legends of the Hidden Temple", "Double Dare",
+    ],
   },
 
   disney: {
     key: "disney",
     label: "Disney",
     targetCount: 50,
-    subGenres: {
-      "animated-movies": [], // 15
-      "disney-junior": [], // 15
-      "disney-channel-xd": [], // 20
-    },
-    items: [],
+    items: [
+      "The Lion King", "Aladdin", "Beauty and the Beast", "The Little Mermaid", "Cinderella",
+      "Snow White", "Sleeping Beauty", "Peter Pan", "Pinocchio", "Dumbo",
+      "Bambi", "Lady and the Tramp", "101 Dalmatians", "The Jungle Book", "The Aristocats",
+      "Robin Hood", "The Rescuers", "Oliver & Company", "The Little Mermaid II", "The Hunchback of Notre Dame",
+      "Hercules", "Mulan", "Tarzan", "Lilo & Stitch", "Brother Bear",
+      "Home on the Range", "Chicken Little", "Meet the Robinsons", "Bolt", "The Princess and the Frog",
+      "Tangled", "Winnie the Pooh", "Ralph Breaks the Internet", "Raya and the Last Dragon", "Strange World",
+      "Wish", "Elemental", "Lightyear", "Turning Red", "Luca",
+      "Soul", "Onward", "Frozen II", "Moana", "Coco",
+    ],
   },
 
   "cartoon-network": {
     key: "cartoon-network",
     label: "Cartoon Network",
     targetCount: 30,
-    items: [], // Populated from earlier session curation (30)
+    items: [
+      "Adventure Time", "Regular Show", "The Powerpuff Girls", "Dexter's Laboratory", "Johnny Bravo",
+      "Courage the Cowardly Dog", "Ed, Edd n Eddy", "Samurai Jack", "Ben 10", "The Grim Adventures of Billy & Mandy",
+      "Codename: Kids Next Door", "Foster's Home for Imaginary Friends", "Camp Lazlo", "The Marvelous Misadventures of Flapjack", "Chowder",
+      "The Amazing World of Gumball", "Regular Show", "Steven Universe", "Clarence", "We Bare Bears",
+      "Teen Titans Go!", "Over the Garden Wall", "Infinity Train", "Mao Mao", "Victor and Valentino",
+      "Craig of the Creek", "Summer Camp Island", "Apple & Onion", "The Heroic Quest of the Valiant Prince Ivandoe", "Jellystone",
+    ],
   },
 
   anime: {
     key: "anime",
     label: "Anime",
     targetCount: 20,
-    items: [], // Populated from earlier session curation (20)
+    items: [
+      "Naruto", "One Piece", "Dragon Ball Z", "Attack on Titan", "Death Note",
+      "My Hero Academia", "Demon Slayer", "Jujutsu Kaisen", "Spy x Family", "Chainsaw Man",
+      "Cowboy Bebop", "Neon Genesis Evangelion", "Fullmetal Alchemist", "Hunter x Hunter", "Bleach",
+      "One Punch Man", "Tokyo Ghoul", "Code Geass", "Steins;Gate", "Your Name",
+    ],
   },
 
   music: {
@@ -556,9 +603,8 @@ export const GLOBAL_DECKS: Record<GlobalCategoryKey, GlobalCategoryDeck> = {
 // subGenres are flattened in declared order; nsfw decks are included here but
 // consumers (act-it-out / age-gated pickers) must filter on `nsfw` themselves.
 export const globalcards: Card[] = Object.values(GLOBAL_DECKS).flatMap((deck) => {
-  const items = deck.subGenres
-    ? Object.values(deck.subGenres).flat()
-    : deck.items;
+  const subItems = deck.subGenres ? Object.values(deck.subGenres).flat() : [];
+  const items = subItems.length > 0 ? subItems : deck.items;
   return items.map((text, index) => ({
     id: `g-${deck.key}-${index + 1}`,
     text,
