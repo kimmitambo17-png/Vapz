@@ -38,7 +38,6 @@ const EMPTY_DECK_MESSAGE = 'Coming soon / empty deck';
 
 export function Charades() {
   const {
-    charadesResults,
     addCharadesResult,
     setTimer,
     setStatus,
@@ -63,16 +62,21 @@ export function Charades() {
   const [timeLeft, setTimeLeft] = useState(0);
   const [roundActive, setRoundActive] = useState(false);
   const [feedback, setFeedback] = useState<'correct' | 'wrong' | null>(null);
+  const [roundResults, setRoundResults] = useState<Record<string, 'got-it' | 'passed'>>({});
+
   const wordRef = useRef('');
   const hintRef = useRef('');
   const roundDeckRef = useRef<Card[]>([]);
   const roundScopeRef = useRef('');
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const nextRoundRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const initialIncludeCustomCards = useRef(settings.includeCustomCards);
-  const roundDurationRef = useRef<number>(DEFAULT_TIMER_SECONDS);
-  const mountDebounceRef = useRef<{ active: boolean; timer: ReturnType<typeof setTimeout> | null }>({ active: false, timer: null });
+  const roundLimitRef = useRef<number>(DEFAULT_TIMER_SECONDS);
+  const roundTimeRef = useRef<number>(DEFAULT_TIMER_SECONDS);
+  const introActiveRef = useRef(false);
+  const busyRef = useRef(false);
   const exitingRef = useRef(false);
+  const roundTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const introTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const feedbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountDebounceRef = useRef<{ active: boolean; timer: ReturnType<typeof setTimeout> | null }>({ active: false, timer: null });
 
   const setMountDebounce = useCallback((active: boolean) => {
     if (mountDebounceRef.current.timer) clearTimeout(mountDebounceRef.current.timer);
@@ -86,10 +90,19 @@ export function Charades() {
     }
   }, []);
 
+  const clearAllTimers = useCallback(() => {
+    if (roundTimerRef.current) clearInterval(roundTimerRef.current);
+    roundTimerRef.current = null;
+    if (introTimerRef.current) clearInterval(introTimerRef.current);
+    introTimerRef.current = null;
+    if (feedbackRef.current) clearTimeout(feedbackRef.current);
+    feedbackRef.current = null;
+  }, []);
+
   useEffect(() => {
     let active = true;
     Promise.all([
-      getSetting('includeCustomCards', initialIncludeCustomCards.current),
+      getSetting('includeCustomCards', settings.includeCustomCards),
       getSetting('playedHistoryCooldownDays', settings.playedHistoryCooldownDays),
       getCards({ customOnly: true }),
       getCards(),
@@ -135,64 +148,101 @@ export function Charades() {
   }, []);
 
   const endRound = useCallback(() => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
+    clearAllTimers();
+    introActiveRef.current = false;
+    busyRef.current = false;
     setRoundActive(false);
+    setFeedback(null);
     setStatus('finished');
     impactAsync('Medium');
-  }, [setStatus]);
+  }, [clearAllTimers, setStatus]);
 
-  const durationToSeconds = useMemo(() => {
-    const map: Record<GameDuration, number> = {
-      '30s': 30,
-      '60s': 60,
-      '90s': 90,
-      '120s': 120,
-    };
-    return map;
-  }, []);
+  const startRoundTimer = useCallback((total: number) => {
+    if (roundTimerRef.current) clearInterval(roundTimerRef.current);
+    roundTimeRef.current = total;
+    setTimeLeft(total);
+    roundTimerRef.current = setInterval(() => {
+      roundTimeRef.current = Math.max(0, roundTimeRef.current - 1);
+      setTimeLeft(roundTimeRef.current);
+      if (roundTimeRef.current <= 0) {
+        if (roundTimerRef.current) clearInterval(roundTimerRef.current);
+        roundTimerRef.current = null;
+        endRound();
+      }
+    }, 1000);
+  }, [endRound]);
 
   const startRound = useCallback(async () => {
-    const cards = roundDeckRef.current;
-    if (cards.length === 0) return;
+    const total = timerSeconds;
+    roundLimitRef.current = total;
+    roundTimeRef.current = total;
+    clearAllTimers();
+    setFeedback(null);
+    busyRef.current = false;
+    introActiveRef.current = true;
+    setRoundActive(true);
+    setStatus('playing');
+    setMountDebounce(true);
+    setTimeLeft(3);
+    setRoundResults({});
+
+    if (roundDeckRef.current.length === 0) {
+      endRound();
+      return;
+    }
     try {
-      const card = await drawFromQueue(cards, roundScopeRef.current, settings.playedHistoryCooldownDays);
+      const card = await drawFromQueue(roundDeckRef.current, roundScopeRef.current, settings.playedHistoryCooldownDays);
       wordRef.current = card.text;
       hintRef.current = card.hint ?? '';
     } catch (error) {
       console.error('Vapz: failed to draw a Charades card', error);
       setLoadError('A card could not be drawn. Please return to the deck picker and try again.');
-      setRoundActive(false);
+      endRound();
       return;
     }
-    setRoundActive(true);
-    setMountDebounce(true);
-    const durationSecs = durationToSeconds[chosenDuration];
-    roundDurationRef.current = durationSecs;
-    setTimeLeft(durationSecs);
-    setTimer(durationSecs);
-    setStatus('playing');
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => {
-      if (roundDurationRef.current <= 1) {
-        impactAsync('Medium');
-        endRound();
-        return;
+    if (exitingRef.current) return;
+
+    // 3 -> 2 -> 1 intro, then the single round timer starts and keeps ticking.
+    let count = 3;
+    setTimeLeft(count);
+    if (introTimerRef.current) clearInterval(introTimerRef.current);
+    introTimerRef.current = setInterval(() => {
+      count -= 1;
+      if (count > 0) {
+        setTimeLeft(count);
+      } else {
+        if (introTimerRef.current) clearInterval(introTimerRef.current);
+        introTimerRef.current = null;
+        introActiveRef.current = false;
+        startRoundTimer(total);
       }
-      roundDurationRef.current -= 1;
-      setTimer(roundDurationRef.current);
-      setTimeLeft(roundDurationRef.current);
-      if (roundDurationRef.current <= 3) impactAsync('Light');
     }, 1000);
     impactAsync('Light');
-  }, [chosenDuration, drawFromQueue, durationToSeconds, settings.playedHistoryCooldownDays, setTimer, setStatus, endRound, setMountDebounce]);
+  }, [timerSeconds, drawFromQueue, settings.playedHistoryCooldownDays, clearAllTimers, setStatus, setMountDebounce, endRound, startRoundTimer]);
+
+  const drawCard = useCallback(async () => {
+    if (roundDeckRef.current.length === 0) {
+      endRound();
+      return;
+    }
+    try {
+      const card = await drawFromQueue(roundDeckRef.current, roundScopeRef.current, settings.playedHistoryCooldownDays);
+      wordRef.current = card.text;
+      hintRef.current = card.hint ?? '';
+    } catch (error) {
+      console.error('Vapz: failed to draw a Charades card', error);
+      setLoadError('A card could not be drawn. The deck is empty. Returning to the deck picker.');
+      endRound();
+    }
+  }, [drawFromQueue, settings.playedHistoryCooldownDays, endRound]);
 
   const addResult = useCallback((result: 'got-it' | 'passed') => {
-    if (!timerRef.current || exitingRef.current) return;
-    clearInterval(timerRef.current);
-    timerRef.current = null;
-    setRoundActive(false);
+    if (exitingRef.current || busyRef.current) return;
+    if (!roundActive) return;
+    if (introActiveRef.current) return;
+    busyRef.current = true;
     addCharadesResult(wordRef.current, result);
+    setRoundResults((prev) => ({ ...prev, [wordRef.current]: result }));
     if (result === 'got-it') {
       impactAsync('Medium');
       impactAsync('Light');
@@ -202,22 +252,24 @@ export function Charades() {
       impactAsync('Light');
       setFeedback('wrong');
     }
-    if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
-    nextRoundRef.current = setTimeout(() => {
+    if (feedbackRef.current) clearTimeout(feedbackRef.current);
+    feedbackRef.current = setTimeout(() => {
+      feedbackRef.current = null;
+      busyRef.current = false;
       setFeedback(null);
-      startRound();
+      void drawCard();
     }, 1200);
-  }, [startRound, addCharadesResult]);
+  }, [roundActive, addCharadesResult, drawCard]);
 
   const handleCorrect = useCallback(() => {
-    if (!roundActive || mountDebounceRef.current.active) return;
+    if (introActiveRef.current) return;
     addResult('got-it');
-  }, [addResult, roundActive]);
+  }, [addResult]);
 
   const handlePass = useCallback(() => {
-    if (!roundActive || mountDebounceRef.current.active) return;
+    if (introActiveRef.current) return;
     addResult('passed');
-  }, [addResult, roundActive]);
+  }, [addResult]);
 
   const chooseRegion = (region: Region) => {
     setSelectedRegion(region);
@@ -240,6 +292,18 @@ export function Charades() {
   const regionCardCount = (region: Region) => regionCards[region].length +
     packCards.filter((card) => card.region === region).length +
     (settings.includeCustomCards ? customCards.length : 0);
+
+  const exitGame = useCallback(() => {
+    exitingRef.current = true;
+    clearAllTimers();
+    introActiveRef.current = false;
+    busyRef.current = false;
+    setRoundActive(false);
+    setFeedback(null);
+    setStep('region');
+    void ScreenOrientation.unlockAsync().catch(() => undefined);
+    void StatusBar.setHidden(false);
+  }, [clearAllTimers]);
 
   // Immersive landscape: hide status bar + lock orientation when the round is active.
   useEffect(() => {
@@ -264,30 +328,17 @@ export function Charades() {
         void ScreenOrientation.unlockAsync().then(() => undefined).catch(() => undefined);
       }
       void StatusBar.setHidden(false);
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = null;
-      if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
-      nextRoundRef.current = null;
+      clearAllTimers();
     };
-  }, [step]);
+  }, [step, clearAllTimers]);
+
+  const roundCorrectCount = Object.values(roundResults).filter((r) => r === 'got-it').length;
+  const roundPassedCount = Object.values(roundResults).filter((r) => r === 'passed').length;
 
   if (step === 'playing') {
-    const exitGame = () => {
-      exitingRef.current = true;
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = null;
-      if (nextRoundRef.current) clearTimeout(nextRoundRef.current);
-      nextRoundRef.current = null;
-      setRoundActive(false);
-      setFeedback(null);
-      setStep('region');
-      void ScreenOrientation.unlockAsync().catch(() => undefined);
-      void StatusBar.setHidden(false);
-    };
-
     return (
       <LinearGradient colors={[COLORS.indigo, COLORS.berry]} style={styles.playingRoot}>
-        {feedback === null && (
+        {feedback === null && roundActive && (
           <>
             <View style={styles.tapZones}>
               <TouchableOpacity style={styles.tapZoneLeft} onPress={handlePass} activeOpacity={0.4} />
@@ -296,7 +347,9 @@ export function Charades() {
             <View style={styles.hud}>
               <View style={styles.timer}>
                 <Text style={[TYPOGRAPHY.headingLarge, { color: '#fff' }]}>{timeLeft}</Text>
-                <Text style={[TYPOGRAPHY.bodySmall, { color: 'rgba(255,255,255,0.8)' }]}>seconds left</Text>
+                <Text style={[TYPOGRAPHY.bodySmall, { color: 'rgba(255,255,255,0.8)' }]}>
+                  {introActiveRef.current ? 'get ready' : 'seconds left'}
+                </Text>
               </View>
               <TouchableOpacity onPress={exitGame} style={styles.exitBtn} hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }} activeOpacity={0.8}>
                 <Text style={styles.exitText}>×</Text>
@@ -320,21 +373,39 @@ export function Charades() {
             <Text style={styles.feedbackText}>Wrong</Text>
           </View>
         )}
-        {!roundActive && feedback === null && (
-          <View style={styles.summaryContainer}>
-            <View style={styles.summaryCard}>
-              <Text style={TYPOGRAPHY.headingMedium}>Round Summary</Text>
-              <View style={styles.results}>
-                {Object.entries(charadesResults).map(([word, result]) => (
-                  <View key={word} style={[styles.resultRow, result === 'got-it' ? styles.got : styles.passed]}>
-                    <Text style={styles.word}>{word}</Text>
-                    <Text style={styles.badge}>{result === 'got-it' ? 'Got It' : 'Passed'}</Text>
-                  </View>
-                ))}
-                {Object.keys(charadesResults).length === 0 ? <Text style={TYPOGRAPHY.bodySmall}>Play a round to see results.</Text> : null}
+        {feedback === null && !roundActive && (
+          <>
+            <View style={styles.hud}>
+              <View style={styles.timer}>
+                <Text style={[TYPOGRAPHY.headingLarge, { color: '#fff' }]}>Round Over</Text>
+                <Text style={[TYPOGRAPHY.bodySmall, { color: 'rgba(255,255,255,0.8)' }]}>results below</Text>
+              </View>
+              <TouchableOpacity onPress={exitGame} style={styles.exitBtn} hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }} activeOpacity={0.8}>
+                <Text style={styles.exitText}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.summaryContainer}>
+              <View style={styles.summaryCard}>
+                <Text style={TYPOGRAPHY.headingMedium}>Round Summary</Text>
+                <View style={styles.summaryTotals}>
+                  <Text style={styles.totalText}>Correct: {roundCorrectCount}</Text>
+                  <Text style={styles.totalText}>Passed: {roundPassedCount}</Text>
+                </View>
+                <View style={styles.results}>
+                  {Object.entries(roundResults).map(([word, result]) => (
+                    <View key={word} style={[styles.resultRow, result === 'got-it' ? styles.got : styles.passed]}>
+                      <Text style={styles.word}>{word}</Text>
+                      <Text style={styles.badge}>{result === 'got-it' ? 'Correct' : 'Passed'}</Text>
+                    </View>
+                  ))}
+                  {Object.keys(roundResults).length === 0 ? <Text style={TYPOGRAPHY.bodySmall}>No cards were played.</Text> : null}
+                </View>
+                <TouchableOpacity style={styles.doneButton} onPress={exitGame} activeOpacity={0.85}>
+                  <Text style={TYPOGRAPHY.button}>Done</Text>
+                </TouchableOpacity>
               </View>
             </View>
-          </View>
+          </>
         )}
       </LinearGradient>
     );
@@ -435,7 +506,16 @@ export function Charades() {
                     </TouchableOpacity>
                   ))}
                 </View>
-                <TouchableOpacity style={styles.startSetupRound} onPress={() => setStep('setup')} activeOpacity={0.85}>
+                <TouchableOpacity
+                  style={styles.startSetupRound}
+                  onPress={() => {
+                    const secs = durationToSeconds[chosenDuration];
+                    setTimerSeconds(secs);
+                    void persistTimer(secs);
+                    setStep('setup');
+                  }}
+                  activeOpacity={0.85}
+                >
                   <Text style={TYPOGRAPHY.button}>Continue to Setup</Text>
                 </TouchableOpacity>
               </View>
@@ -452,7 +532,7 @@ export function Charades() {
                 <Text style={TYPOGRAPHY.bodyMedium}>Pick timer length and NSFW toggle before starting.</Text>
               </View>
               <View style={styles.setupCard}>
-                <Text style={TYPOGRAPHY.label}>Round Timer</Text>
+                <Text style={TYPOGRAPHY.label}>Round Timer (whole round)</Text>
                 <View style={styles.timerRow}>
                   {TIMER_OPTIONS.map((sec) => (
                     <TouchableOpacity key={sec} style={[styles.timerBtn, timerSeconds === sec && styles.timerActive]} onPress={() => { setTimerSeconds(sec); void persistTimer(sec); }} activeOpacity={0.8}>
@@ -476,6 +556,13 @@ export function Charades() {
     </View>
   );
 }
+
+const durationToSeconds: Record<GameDuration, number> = {
+  '30s': 30,
+  '60s': 60,
+  '90s': 90,
+  '120s': 120,
+};
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, backgroundColor: COLORS.surface },
@@ -531,11 +618,9 @@ const styles = StyleSheet.create({
   categoryHint: { color: COLORS.textSecondary, fontSize: 12, textAlign: 'center', fontWeight: '600' },
   backButton: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
   backText: { color: COLORS.indigo, fontWeight: '700' },
-  score: { textAlign: 'center' },
   timer: { alignItems: 'center', marginVertical: SPACING.md },
   hud: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACING.md, marginBottom: SPACING.sm },
-  pauseBtn: { alignSelf: 'flex-start', paddingVertical: SPACING.xs },
-  playingRoot: { flex: 1, paddingHorizontal: SPACING.md, justifyContent: 'center' },
+  playingRoot: { flex: 1, justifyContent: 'center' },
   cardStack: { alignItems: 'center', justifyContent: 'center', flex: 1 },
   wordCard: {
     width: '100%',
@@ -549,14 +634,12 @@ const styles = StyleSheet.create({
     borderRadius: 0,
   },
   setupCard: { backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, marginHorizontal: SPACING.lg, ...SHADOW.medium },
-  setupMini: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: SPACING.lg, marginBottom: SPACING.sm },
   timerRow: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'center', marginBottom: SPACING.md },
   timerBtn: { backgroundColor: COLORS.surfaceElevated, borderRadius: BORDER_RADIUS.md, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, borderWidth: 1, borderColor: COLORS.border },
   timerActive: { backgroundColor: COLORS.indigo, borderColor: COLORS.indigo },
   timerBtnText: { color: COLORS.textSecondary, fontWeight: '700' },
   timerBtnTextActive: { color: COLORS.textOnDark },
   startSetupRound: { backgroundColor: COLORS.coral, borderRadius: BORDER_RADIUS.pill, paddingVertical: SPACING.md, alignItems: 'center', ...SHADOW.medium, marginTop: SPACING.md },
-  controls: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'center', marginTop: SPACING.md },
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', zIndex: 1 },
   tapZoneLeft: { flex: 1 },
   tapZoneRight: { flex: 1 },
@@ -567,14 +650,15 @@ const styles = StyleSheet.create({
   feedbackText: { color: '#fff', fontSize: 64, fontWeight: '900' },
   wordText: { fontSize: 48, fontWeight: '900', color: '#fff', textAlign: 'center' },
   wordHint: { color: 'rgba(255,255,255,0.8)', fontSize: 16, marginTop: 12, textAlign: 'center' },
-  nextRound: { alignSelf: 'center', backgroundColor: COLORS.indigo, borderRadius: BORDER_RADIUS.pill, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, marginTop: SPACING.md },
   summaryContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.lg },
-  summaryCard: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, width: '85%', ...SHADOW.medium },
-  summary: { padding: SPACING.lg },
+  summaryCard: { backgroundColor: 'rgba(255,255,255,0.95)', borderRadius: BORDER_RADIUS.lg, padding: SPACING.lg, width: '85%', maxHeight: '80%', ...SHADOW.medium },
+  summaryTotals: { flexDirection: 'row', justifyContent: 'center', gap: SPACING.lg, marginTop: SPACING.sm },
+  totalText: { fontSize: 16, fontWeight: '800', color: COLORS.textPrimary },
   results: { marginTop: SPACING.md },
   resultRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COLORS.surface, borderRadius: BORDER_RADIUS.md, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, marginBottom: SPACING.sm, ...SHADOW.light },
   got: { borderLeftWidth: 4, borderLeftColor: COLORS.green },
   passed: { borderLeftWidth: 4, borderLeftColor: COLORS.orange },
   word: { fontWeight: '700', color: COLORS.textPrimary, flex: 1 },
   badge: { fontSize: 11, fontWeight: '800', color: COLORS.indigo },
+  doneButton: { alignSelf: 'center', backgroundColor: COLORS.indigo, borderRadius: BORDER_RADIUS.pill, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, marginTop: SPACING.md },
 });
