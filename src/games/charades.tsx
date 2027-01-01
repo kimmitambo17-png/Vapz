@@ -261,11 +261,22 @@ export function Charades() {
     if (feedbackRef.current) clearTimeout(feedbackRef.current);
     feedbackRef.current = setTimeout(() => {
       feedbackRef.current = null;
+      // If the user exited via × during the 1.2s feedback window, do not advance.
+      if (exitingRef.current) {
+        busyRef.current = false;
+        setFeedback(null);
+        return;
+      }
       busyRef.current = false;
       setFeedback(null);
-      void drawCard();
+      // Advance to next card from the shuffled deck, not index-0.
+      if (roundDeckRef.current.length > 0) {
+        void drawCard();
+      } else {
+        endRound();
+      }
     }, 1200);
-  }, [roundActive, addCharadesResult, drawCard]);
+  }, [roundActive, addCharadesResult, drawCard, endRound, exitingRef]);
 
   const handleCorrect = useCallback(() => {
     if (introActiveRef.current) return;
@@ -310,6 +321,11 @@ export function Charades() {
     busyRef.current = false;
     setRoundActive(false);
     setFeedback(null);
+    // Cancel any pending card advance from Correct/Wrong feedback timeout
+    if (feedbackRef.current) {
+      clearTimeout(feedbackRef.current);
+      feedbackRef.current = null;
+    }
     setStep('region');
     void ScreenOrientation.unlockAsync().catch(() => undefined);
     void StatusBar.setHidden(false);
@@ -653,7 +669,7 @@ const styles = StyleSheet.create({
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', zIndex: 1 },
   tapZoneLeft: { flex: 1 },
   tapZoneRight: { flex: 1 },
-  exitBtn: { zIndex: 10, elevation: 10, backgroundColor: 'rgba(0,0,0,0.3)', width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  exitBtn: { zIndex: 100, elevation: 10, backgroundColor: 'rgba(0,0,0,0.3)', width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   exitText: { color: '#fff', fontSize: 28, fontWeight: 'bold' },
   feedbackOverlayCorrect: { ...StyleSheet.absoluteFillObject, backgroundColor: '#22c55e', justifyContent: 'center', alignItems: 'center', zIndex: 20 },
   feedbackOverlayWrong: { ...StyleSheet.absoluteFillObject, backgroundColor: '#ef4444', justifyContent: 'center', alignItems: 'center', zIndex: 20 },

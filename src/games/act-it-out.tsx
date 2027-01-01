@@ -161,8 +161,14 @@ export function ActItOut() {
 
   const startGame = useCallback(async () => {
     if (!hasPrompts) return;
+    // Always re-apply the NSFW filter from the current toggle so the round
+    // never deals NSFW prompts when the user has them Off, even if a previous
+    // round had them On and left cards in the seen-history.
+    const activePrompts = allowNsfw
+      ? ACT_IT_OUT_PROMPTS
+      : ACT_IT_OUT_PROMPTS.filter((p) => !p.nsfw);
     const scope = `act-it-out|${allowNsfw ? 'nsfw' : 'clean'}`;
-    setRoundPrompts(dealCards(prompts, scope, { count: slideCount }));
+    setRoundPrompts(dealCards(activePrompts, scope, { count: slideCount }));
     setCurrentIndex(0);
     setResults({});
     setPhase('active');
@@ -180,7 +186,7 @@ export function ActItOut() {
       try { await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.DEFAULT); } catch { /* ignore */ }
       orientationLockedRef.current = true;
     }
-  }, [hasPrompts, prompts, allowNsfw, slideCount, secondsPerSlide]);
+  }, [hasPrompts, allowNsfw, slideCount, secondsPerSlide]);
 
   const playAgain = useCallback(() => {
     startGame();
