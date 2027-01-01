@@ -18,6 +18,7 @@ import { kenya50Cards } from '@/data/decks/kenya50';
 import { getCards, getDecks, getSetting } from '@/db/storage';
 import { Card } from '@/constants/types';
 import { impactAsync } from '@/utils/haptics';
+import { dealCards } from '@/utils/deal';
 import { CategoryArt } from '@/constants/categoryArt';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -190,6 +191,9 @@ export function Charades() {
       return;
     }
     try {
+      // Round decks are pre-shuffled with Fisher-Yates (see dealCards) and
+      // drawFromQueue continues that shuffled order, so each round starts
+      // from a fresh random position while staying uninterrupted.
       const card = await drawFromQueue(roundDeckRef.current, roundScopeRef.current, settings.playedHistoryCooldownDays);
       wordRef.current = card.text;
       hintRef.current = card.hint ?? '';
@@ -225,6 +229,9 @@ export function Charades() {
       return;
     }
     try {
+      // Round decks are pre-shuffled with Fisher-Yates (see dealCards) and
+      // drawFromQueue continues that shuffled order, so each round starts
+      // from a fresh random position while staying uninterrupted.
       const card = await drawFromQueue(roundDeckRef.current, roundScopeRef.current, settings.playedHistoryCooldownDays);
       wordRef.current = card.text;
       hintRef.current = card.hint ?? '';
@@ -282,8 +289,12 @@ export function Charades() {
       setLoadError(EMPTY_DECK_MESSAGE);
       return;
     }
-    roundDeckRef.current = cards;
+    roundDeckRef.current = dealCards(cards, `charades|${selectedRegion}|${category ?? 'All Categories'}`);
     roundScopeRef.current = `charades|${selectedRegion}|${category ?? 'All Categories'}`;
+    if (roundDeckRef.current.length === 0) {
+      setLoadError('This deck is empty. Please pick another category.');
+      return;
+    }
     setCharadesSelection(selectedRegion, category);
     setStep('duration');
   };

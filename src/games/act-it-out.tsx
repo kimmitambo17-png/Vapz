@@ -14,6 +14,7 @@ import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { impactAsync } from '@/utils/haptics';
 import { ACT_IT_OUT_PROMPTS, filterActItOutPrompts } from '@/data/decks/act-it-out';
+import { dealCards } from '@/utils/deal';
 
 const SLIDE_COUNT_OPTIONS = [5, 10, 15] as const;
 const SECONDS_OPTIONS = [30, 45, 60] as const;
@@ -48,7 +49,9 @@ export function ActItOut() {
     [allowNsfw],
   );
   const hasPrompts = prompts.length > 0;
-  const currentPrompt = prompts[currentIndex];
+  // Per-round shuffled deck — starts fresh on every start/play-again.
+  const [roundPrompts, setRoundPrompts] = useState<typeof prompts>([]);
+  const currentPrompt = roundPrompts[currentIndex];
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -158,6 +161,8 @@ export function ActItOut() {
 
   const startGame = useCallback(async () => {
     if (!hasPrompts) return;
+    const scope = `act-it-out|${allowNsfw ? 'nsfw' : 'clean'}`;
+    setRoundPrompts(dealCards(prompts, scope, { count: slideCount }));
     setCurrentIndex(0);
     setResults({});
     setPhase('active');
@@ -175,11 +180,16 @@ export function ActItOut() {
       try { await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.DEFAULT); } catch { /* ignore */ }
       orientationLockedRef.current = true;
     }
-  }, [hasPrompts, secondsPerSlide]);
+  }, [hasPrompts, prompts, allowNsfw, slideCount, secondsPerSlide]);
 
   const playAgain = useCallback(() => {
     startGame();
   }, [startGame]);
+
+  // "Back" from setup returns to the deck-level setup; restart also reshuffles.
+  useEffect(() => {
+    if (phase === 'setup') setRoundPrompts([]);
+  }, [phase]);
 
   const gotCount = Object.values(results).filter((r) => r === 'got').length;
   const missedCount = Object.values(results).filter((r) => r === 'missed').length;
