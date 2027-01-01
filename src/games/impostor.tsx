@@ -6,6 +6,7 @@ import { ImpostorWordPair } from '@/constants/types';
 import { COLORS, SPACING, BORDER_RADIUS, SHADOW } from '@/constants/colors';
 import { baseStyles, TYPOGRAPHY } from '@/constants/theme';
 import { impactAsync } from '@/utils/haptics';
+import { shuffle } from '@/utils/shuffle';
 import { impostorWordPairs } from '@/data/decks/impostorWords';
 import { impostorWordPairsKenya } from '@/data/decks/impostorWordsKenya';
 import { CategoryArt } from '@/constants/categoryArt';
@@ -40,7 +41,7 @@ export function Impostor() {
       return;
     }
     const ids = connectedPlayers.map((p) => p.id);
-    const shuffled = [...ids].sort(() => Math.random() - 0.5);
+    const shuffled = shuffle(ids);
     const roles: Record<string, string> = {};
     shuffled.slice(0, impostorCount).forEach((id) => { roles[id] = 'Impostor'; });
     ids.forEach((id) => { if (!roles[id]) roles[id] = 'Crewmate'; });
