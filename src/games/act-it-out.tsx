@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -83,6 +84,7 @@ export function ActItOut() {
     setTimeLeft(secondsPerSlide);
     orientationLockedRef.current = false;
     void ScreenOrientation.unlockAsync().catch(() => undefined);
+    void StatusBar.setHidden(false);
     router.back();
   }, [clearTimer, router, secondsPerSlide]);
 
@@ -103,24 +105,32 @@ export function ActItOut() {
     return clearTimer;
   }, [advance, clearTimer, currentIndex, phase, secondsPerSlide]);
 
+  // Lock to landscape only when the round actually starts; restore portrait on teardown.
   useEffect(() => {
+    if (phase !== 'active') return;
+    let locked = false;
     (async () => {
       try {
-        if (orientationLockedRef.current) return;
+        void StatusBar.setHidden(true);
         await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+        locked = true;
         orientationLockedRef.current = true;
       } catch {
-        // Orientation lock unavailable; continue in the current orientation.
+        void StatusBar.setHidden(true);
+        try { await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.DEFAULT); } catch { /* ignore */ }
+        locked = true;
+        orientationLockedRef.current = true;
       }
     })();
     return () => {
       clearTimer();
-      if (orientationLockedRef.current) {
+      if (locked) {
         orientationLockedRef.current = false;
         void ScreenOrientation.unlockAsync().catch(() => undefined);
+        void StatusBar.setHidden(false);
       }
     };
-  }, [clearTimer]);
+  }, [phase, clearTimer]);
 
   useEffect(() => {
     Promise.all([
@@ -128,6 +138,14 @@ export function ActItOut() {
       AsyncStorage.getItem(SETTING_SECONDS_PER_SLIDE).then((value) => value && setSecondsPerSlide(readNumber(value, 45))),
       AsyncStorage.getItem(SETTING_ALLOW_NSFW).then((value) => value !== null && setAllowNsfw(value === 'true')),
     ]).catch((error: unknown) => console.error('Vapz: failed to restore Act It Out settings', error));
+  }, []);
+
+  // Restoring portrait when the screen leaves the game (component unmount,
+  // including system back) must not leave a landscape lock behind.
+  useEffect(() => () => {
+    orientationLockedRef.current = false;
+    void ScreenOrientation.unlockAsync().catch(() => undefined);
+    void StatusBar.setHidden(false);
   }, []);
 
   useEffect(() => {
@@ -138,13 +156,25 @@ export function ActItOut() {
     ]).catch((error: unknown) => console.error('Vapz: failed to save Act It Out settings', error));
   }, [allowNsfw, secondsPerSlide, slideCount]);
 
-  const startGame = useCallback(() => {
+  const startGame = useCallback(async () => {
     if (!hasPrompts) return;
     setCurrentIndex(0);
     setResults({});
     setPhase('active');
     setTimeLeft(secondsPerSlide);
     impactAsync('Light');
+    // Landscape + immersive UI only once the round is actually live. Locking in
+    // the effect above fires after this handler mounts the play screen, so
+    // setup stays portrait until then.
+    try {
+      void StatusBar.setHidden(true);
+      await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+      orientationLockedRef.current = true;
+    } catch {
+      void StatusBar.setHidden(true);
+      try { await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.DEFAULT); } catch { /* ignore */ }
+      orientationLockedRef.current = true;
+    }
   }, [hasPrompts, secondsPerSlide]);
 
   const playAgain = useCallback(() => {

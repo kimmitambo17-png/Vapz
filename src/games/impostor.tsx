@@ -11,7 +11,16 @@ import { impostorWordPairsKenya } from '@/data/decks/impostorWordsKenya';
 import { CategoryArt } from '@/constants/categoryArt';
 
 export function Impostor() {
-  const { player, isHost, connectedPlayers, broadcast, impostorRoles, impostorWordPair, votes, voteRevealed, castVote, revealVotes, resetVotes, setRoles, setStatus, impostorFellows, settings, drawFromQueue } = useGameStore();
+  const { player, isHost, connectedPlayers, broadcast, impostorRoles, impostorWordPair, votes, voteRevealed, castVote, revealVotes, resetVotes, setRoles, setStatus, impostorFellows, settings, drawFromQueue, addPlayer, setIsHost, setPlayer } = useGameStore();
+  React.useEffect(() => {
+    if (!__DEV__) return;
+    if (connectedPlayers.length > 0) return;
+    const me = player ?? { id: `dev-${Date.now()}`, name: 'You', connected: true, isHost: true };
+    if (!player) { setPlayer(me); setIsHost(true); }
+    const mocks = ['Alex', 'Sam', 'Riley'].map((n, i) => ({ id: `dev-mock-${i}`, name: n, connected: true, isHost: false }));
+    mocks.forEach((m) => addPlayer(m as any));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [manualImpostors, setManualImpostors] = React.useState<number | null>(null);
 

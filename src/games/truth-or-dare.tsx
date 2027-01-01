@@ -15,7 +15,18 @@ import { friendGroupPromptExpansion, truthOrDareExpansion } from '@/data/decks/t
 import { getInstalledPackCards } from '@/services/packSync';
 
 export function TruthOrDare() {
-  const { player, isHost, connectedPlayers, drawnCard, clearCard, drawCard, drawFromQueue, broadcast, updatePlayer, spinBottle, settings, setChoice: setStoreChoice, playerChoices } = useGameStore();
+  const { player, isHost, connectedPlayers, drawnCard, clearCard, drawCard, drawFromQueue, broadcast, updatePlayer, spinBottle, settings, setChoice: setStoreChoice, playerChoices, addPlayer, setIsHost, setPlayer } = useGameStore();
+
+  // Single-device dev test path: seed mock players so the game can be played end-to-end on one phone.
+  React.useEffect(() => {
+    if (!__DEV__) return;
+    if (connectedPlayers.length > 0) return;
+    const me = player ?? { id: `dev-${Date.now()}`, name: 'You', connected: true, isHost: true };
+    if (!player) { setPlayer(me); setIsHost(true); }
+    const mocks = ['Alex', 'Sam', 'Riley'].map((n, i) => ({ id: `dev-mock-${i}`, name: n, connected: true, isHost: false, seatAngle: (i + 1) * 90 }));
+    mocks.forEach((m) => addPlayer(m as any));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [showingCard, setShowingCard] = React.useState(false);
   const [choice, setChoice] = React.useState<'truth' | 'dare' | null>(null);
   const [cardFlipped, setCardFlipped] = React.useState(false);

@@ -39,7 +39,6 @@ const EMPTY_DECK_MESSAGE = 'Coming soon / empty deck';
 export function Charades() {
   const {
     addCharadesResult,
-    setTimer,
     setStatus,
     settings,
     setSettings,
@@ -391,7 +390,7 @@ export function Charades() {
                   <Text style={styles.totalText}>Correct: {roundCorrectCount}</Text>
                   <Text style={styles.totalText}>Passed: {roundPassedCount}</Text>
                 </View>
-                <View style={styles.results}>
+                <ScrollView style={styles.results} contentContainerStyle={{ gap: SPACING.sm, paddingBottom: SPACING.md }}>
                   {Object.entries(roundResults).map(([word, result]) => (
                     <View key={word} style={[styles.resultRow, result === 'got-it' ? styles.got : styles.passed]}>
                       <Text style={styles.word}>{word}</Text>
@@ -399,7 +398,7 @@ export function Charades() {
                     </View>
                   ))}
                   {Object.keys(roundResults).length === 0 ? <Text style={TYPOGRAPHY.bodySmall}>No cards were played.</Text> : null}
-                </View>
+                </ScrollView>
                 <TouchableOpacity style={styles.doneButton} onPress={exitGame} activeOpacity={0.85}>
                   <Text style={TYPOGRAPHY.button}>Done</Text>
                 </TouchableOpacity>

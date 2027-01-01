@@ -92,8 +92,8 @@ export default function Create() {
           <TouchableOpacity style={[styles.hotspotCard, { backgroundColor: '#EDEDED' }]} onPress={handleHost} activeOpacity={0.85}>
             <Text style={TYPOGRAPHY.badge}>Skip (Dev)</Text>
           </TouchableOpacity>
-          <Text style={TYPOGRAPHY.bodySmall}>Keep mobile data OFF for full offline LAN.</Text>
         </View>
+        <Text style={[TYPOGRAPHY.bodySmall, styles.helperText]}>Keep mobile data OFF for full offline LAN.</Text>
 
         <View style={styles.qrBox}>
           <View style={styles.qrContent}>
@@ -138,7 +138,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     ...SHADOW.light,
   },
-  hotspotRow: { flexDirection: 'row', gap: SPACING.md, marginVertical: SPACING.lg },
+  hotspotRow: { flexDirection: 'row', gap: SPACING.md, marginTop: SPACING.lg },
+  helperText: { marginTop: SPACING.sm },
   hotspotCard: {
     flex: 1,
     backgroundColor: COLORS.surfaceElevated,
