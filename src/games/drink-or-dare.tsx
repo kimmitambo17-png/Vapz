@@ -9,6 +9,7 @@ import { drinkOrDareCards } from '@/data/decks/drinkOrDare';
 import { drinkOrDareKenya } from '@/data/decks/drinkOrDareKenya';
 import { drinkOrDareExpansion } from '@/data/decks/drinkOrDareExpansion';
 import { getInstalledPackCards } from '@/services/packSync';
+import { reshuffleDeck } from '@/utils/deal';
 import { SpinningBottle } from '@/components/bottle/SpinningBottle';
 import { SeatRing } from '@/components/seatring/SeatRing';
 import { FlipCard } from '@/components/cards/FlipCard';
@@ -66,10 +67,11 @@ export function DrinkOrDare() {
     const allCards = [...drinkOrDareCards, ...drinkOrDareKenya, ...drinkOrDareExpansion, ...packCards].filter((card) => card.category !== 'Drink Options');
     const filteredCards = allCards.filter((card) => settings.intensityFilters.includes(card.intensity));
     const cards = filteredCards.length ? filteredCards : allCards;
-    const categories = [...new Set(cards.map((card) => card.category))];
+    const shuffled = reshuffleDeck(cards, 'drink-or-dare|Global');
+    const categories = [...new Set(shuffled.map((card) => card.category))];
     const category = categories[Math.floor(Math.random() * categories.length)];
     if (!category) return;
-    const categoryCards = cards.filter((card) => card.category === category);
+    const categoryCards = shuffled.filter((card) => card.category === category);
     let card: Card;
     try {
       card = await drawFromQueue(categoryCards, `drink-or-dare|Global|${category}`, settings.playedHistoryCooldownDays);

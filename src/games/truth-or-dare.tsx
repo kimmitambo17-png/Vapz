@@ -13,6 +13,7 @@ import { CategoryArt } from '@/constants/categoryArt';
 import { truthOrDareKenya } from '@/data/decks/truthOrDareKenya';
 import { friendGroupPromptExpansion, truthOrDareExpansion } from '@/data/decks/truthOrDareExpansion';
 import { getInstalledPackCards } from '@/services/packSync';
+import { reshuffleDeck } from '@/utils/deal';
 
 export function TruthOrDare() {
   const { player, isHost, connectedPlayers, drawnCard, clearCard, drawCard, drawFromQueue, broadcast, updatePlayer, spinBottle, settings, setChoice: setStoreChoice, playerChoices, addPlayer, setIsHost, setPlayer } = useGameStore();
@@ -70,6 +71,7 @@ export function TruthOrDare() {
   const drawPrompt = async (promptSource: 'app' | 'friends') => {
     if (!choice) return;
     const allCards = [...truthOrDareCards, ...truthOrDareKenya, ...truthOrDareExpansion, ...droppedDareDeck, ...friendGroupPromptExpansion, ...packCards];
+    const scope = `truth-or-dare|${promptSource}`;
     const sourceCards = promptSource === 'friends'
       ? allCards.filter((card) =>
         choice === 'truth'
@@ -78,14 +80,20 @@ export function TruthOrDare() {
       : allCards.filter((card) => card.category === (choice === 'truth' ? 'Truths' : 'Dares'));
     const filteredCards = sourceCards.filter((card) => settings.intensityFilters.includes(card.intensity));
     const cards = filteredCards.length > 0 ? filteredCards : sourceCards;
-    if (cards.length === 0) return;
-    const categories = [...new Set(cards.map((card) => card.category))];
+    if (cards.length === 0) {
+      setPromptError('No prompts available for this choice yet.');
+      return;
+    }
+    // Shuffle the whole filtered pool (categories included) with Fisher-Yates
+    // so category ordering and opening cards are fresh each round.
+    const shuffled = reshuffleDeck(cards, scope);
+    const categories = [...new Set(shuffled.map((card) => card.category))];
     const category = categories[Math.floor(Math.random() * categories.length)];
     if (!category) return;
-    const categoryCards = cards.filter((card) => card.category === category);
+    const categoryCards = shuffled.filter((card) => card.category === category);
     let card: Card;
     try {
-      card = await drawFromQueue(categoryCards, `truth-or-dare|Global|${category}`, settings.playedHistoryCooldownDays);
+      card = await drawFromQueue(categoryCards, `${scope}|${category}`, settings.playedHistoryCooldownDays);
     } catch (error) {
       console.error('Vapz: failed to draw a Truth or Dare prompt', error);
       setPromptError('Could not load a prompt. Try again.');
